@@ -1,0 +1,5 @@
+import {
+  "yang/semver",
+}
+
+pkgtype(kind: "executable")

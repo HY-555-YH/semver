@@ -1,0 +1,4 @@
+# MoonBit build artifacts
+_build/
+.moon/
+*.wasm
