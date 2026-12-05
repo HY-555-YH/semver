@@ -56,34 +56,153 @@ fn tilde_upper_bound(base : Version) -> Version {
 }
 
 ///|
+/// True for a wildcard version component: `x`, `X` or `*`.
+fn is_wildcard_part(part : String) -> Bool {
+  part == "x" || part == "X" || part == "*"
+}
+
+///|
+/// Parse a range operand, which may be a full version (`1.2.3`,
+/// optionally with prerelease/build) or a partial version: one to
+/// three dot-separated components where trailing components may be
+/// omitted or wildcards (`1`, `1.2`, `1.x`, `1.2.*`).
+///
+/// Returns the operand filled out to a full version (missing or
+/// wildcard components become 0) together with the number of
+/// leading numeric components actually specified (0 to 3). A
+/// numeric component after a wildcard is an error.
+fn parse_partial_operand(text : String) -> Result[(Version, Int32), String] {
+  // Anything carrying prerelease or build metadata must be a
+  // full, strictly valid version.
+  let mut has_meta = false
+  for c in text {
+    if c == '-' || c == '+' {
+      has_meta = true
+    }
+  }
+  if has_meta {
+    return match Version::parse(text) {
+      Ok(v) => Ok((v, 3))
+      Err(e) => Err(e)
+    }
+  }
+  let views = text.split(".").to_array()
+  if views.length() > 3 {
+    return Err("too many components in version '\{text}'")
+  }
+  let names = ["major", "minor", "patch"]
+  let numbers : Array[Int32] = [0, 0, 0]
+  let mut specified = 0
+  let mut seen_wildcard = false
+  for i = 0; i < views.length(); i = i + 1 {
+    let part = views[i].to_owned()
+    if is_wildcard_part(part) {
+      seen_wildcard = true
+    } else {
+      if seen_wildcard {
+        return Err("numeric component after wildcard in version '\{text}'")
+      }
+      if part.is_empty() {
+        return Err("empty component in version '\{text}'")
+      }
+      match parse_number(part, names[i]) {
+        Err(e) => return Err(e)
+        Ok(n) => {
+          numbers[i] = n
+          specified = i + 1
+        }
+      }
+    }
+  }
+  Ok((Version::new(numbers[0], numbers[1], numbers[2]), specified))
+}
+
+///|
+/// Exclusive upper bound of the set a partial version stands for:
+/// `1.2` / `1.2.x` covers everything below `1.3.0`, and `1` / `1.x`
+/// everything below `2.0.0`. Only meaningful for `specified` 1 or 2.
+fn partial_upper_bound(base : Version, specified : Int32) -> Version {
+  if specified == 1 {
+    Version::new(base.major + 1, 0, 0)
+  } else {
+    Version::new(base.major, base.minor + 1, 0)
+  }
+}
+
+///|
+/// Exclusive upper bound for a caret range over a partial version,
+/// following npm: `^1.2` := `>=1.2.0 <2.0.0`,
+/// `^0.2` := `>=0.2.0 <0.3.0`, while `^0`, `^0.0` and `^0.0.x`
+/// all cap at `<1.0.0` (no non-zero component was specified, so
+/// the major is the leftmost component that may not change).
+fn caret_upper_bound_partial(base : Version, specified : Int32) -> Version {
+  if base.major > 0 {
+    Version::new(base.major + 1, 0, 0)
+  } else if specified >= 2 && base.minor > 0 {
+    Version::new(0, base.minor + 1, 0)
+  } else {
+    Version::new(1, 0, 0)
+  }
+}
+
+///|
 /// Check this version against one single comparator token such as
-/// `>=1.2.3` or `^0.2.3`. The operand must be a full version.
+/// `>=1.2.3`, `^0.2.3` or `1.2.x`. The operand may be a full or a
+/// partial version (see `parse_partial_operand`).
 fn Version::satisfies_single(
   self : Version,
   token : String,
 ) -> Result[Bool, String] {
   let (op, operand) = split_range(token)
-  let base = match Version::parse(operand) {
+  let (base, specified) = match parse_partial_operand(operand) {
     Err(e) => return Err("invalid range '\{token}': \{e}")
-    Ok(v) => v
+    Ok(pair) => pair
+  }
+  if specified == 0 {
+    // The operand was nothing but wildcards, e.g. `>=*`.
+    return match op {
+      Exact | GreaterEq | LessEq | Caret | Tilde => Ok(true)
+      Greater | Less =>
+        Err("invalid range '\{token}': operator needs a version")
+    }
   }
   let cmp = self.compare(base)
+  if specified == 3 {
+    return match op {
+      Exact => Ok(cmp == 0)
+      Greater => Ok(cmp > 0)
+      GreaterEq => Ok(cmp >= 0)
+      Less => Ok(cmp < 0)
+      LessEq => Ok(cmp <= 0)
+      Caret => Ok(cmp >= 0 && self.compare(caret_upper_bound(base)) < 0)
+      Tilde => Ok(cmp >= 0 && self.compare(tilde_upper_bound(base)) < 0)
+    }
+  }
+  // Partial operand: npm desugars it into a [base, upper) window
+  // for exact/tilde, and shifts the comparison point for the
+  // inequality operators (`>1.2` := `>=1.3.0`, `<=1.2` := `<1.3.0`).
+  let upper = partial_upper_bound(base, specified)
   match op {
-    Exact => Ok(cmp == 0)
-    Greater => Ok(cmp > 0)
+    Exact => Ok(cmp >= 0 && self.compare(upper) < 0)
+    Greater => Ok(self.compare(upper) >= 0)
     GreaterEq => Ok(cmp >= 0)
     Less => Ok(cmp < 0)
-    LessEq => Ok(cmp <= 0)
-    Caret => Ok(cmp >= 0 && self.compare(caret_upper_bound(base)) < 0)
-    Tilde => Ok(cmp >= 0 && self.compare(tilde_upper_bound(base)) < 0)
+    LessEq => Ok(self.compare(upper) < 0)
+    Caret =>
+      Ok(
+        cmp >= 0 && self.compare(caret_upper_bound_partial(base, specified)) < 0,
+      )
+    Tilde => Ok(cmp >= 0 && self.compare(upper) < 0)
   }
 }
 
 ///|
-/// Check a hyphen range `low - high` (both ends inclusive, npm
-/// semantics for full versions). `parts` is the range text already
-/// split on `" - "`; anything other than exactly two full-version
-/// endpoints is an error.
+/// Check a hyphen range `low - high` (npm semantics). Endpoints
+/// may be partial versions: a partial high end covers its whole
+/// window, so `1.2.3 - 2.3` runs up to (but excluding) `2.4.0`,
+/// and `1.2 - 2` up to (but excluding) `3.0.0`. `parts` is the
+/// range text already split on `" - "`; anything other than
+/// exactly two endpoints is an error.
 fn Version::satisfies_hyphen(
   self : Version,
   parts : Array[String],
@@ -94,15 +213,25 @@ fn Version::satisfies_hyphen(
       "invalid hyphen range '\{original}': expected exactly two versions",
     )
   }
-  let low = match Version::parse(parts[0].trim().to_owned()) {
+  let (low, _) = match parse_partial_operand(parts[0].trim().to_owned()) {
     Err(e) => return Err("invalid hyphen range '\{original}': \{e}")
-    Ok(v) => v
+    Ok(pair) => pair
   }
-  let high = match Version::parse(parts[1].trim().to_owned()) {
+  let (high, high_specified) = match
+    parse_partial_operand(parts[1].trim().to_owned()) {
     Err(e) => return Err("invalid hyphen range '\{original}': \{e}")
-    Ok(v) => v
+    Ok(pair) => pair
   }
-  Ok(self.compare(low) >= 0 && self.compare(high) <= 0)
+  if self.compare(low) < 0 {
+    return Ok(false)
+  }
+  if high_specified == 0 {
+    return Ok(true)
+  }
+  if high_specified == 3 {
+    return Ok(self.compare(high) <= 0)
+  }
+  Ok(self.compare(partial_upper_bound(high, high_specified)) < 0)
 }
 
 ///|
@@ -112,15 +241,18 @@ fn Version::satisfies_hyphen(
 ///
 /// - a single comparator: an exact version, `=`, `>`, `>=`, `<`,
 ///   `<=`, `^` (caret) or `~` (tilde);
+/// - partial and wildcard operands: `1`, `1.2`, `1.x`, `1.2.*`
+///   (`1.2` := `>=1.2.0 <1.3.0`, `1` := `>=1.0.0 <2.0.0`), also
+///   after `^` / `~` and the inequality operators;
 /// - the wildcard `*` / `x` / empty string, which matches anything;
 /// - a space-separated AND set of comparators, e.g.
 ///   `>=1.0.0 <2.0.0` — every comparator must hold;
-/// - a hyphen range `1.2.3 - 2.3.4`, inclusive at both ends.
+/// - a hyphen range `1.2.3 - 2.3.4`, inclusive at both ends, whose
+///   endpoints may also be partial versions.
 ///
 /// Simplifications compared with full npm semver (documented in
-/// the README): no `||` unions, comparator operands must be full
-/// `major.minor.patch` versions, and there is no special
-/// prerelease gating — precedence comparison is applied uniformly.
+/// the README): no `||` unions, and no special prerelease
+/// gating — precedence comparison is applied uniformly.
 ///
 /// Returns `Err(reason)` when the range itself is malformed.
 pub fn Version::satisfies(

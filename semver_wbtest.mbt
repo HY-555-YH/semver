@@ -188,8 +188,8 @@ test "range rejects malformed ranges" {
     Ok(_) => fail("expected malformed range to error")
     Err(_) => ()
   }
-  match v.satisfies(">=1.2") {
-    Ok(_) => fail("expected partial range operand to error")
+  match v.satisfies(">=1.2.3.4") {
+    Ok(_) => fail("expected over-long range operand to error")
     Err(_) => ()
   }
 }
@@ -241,6 +241,93 @@ test "range hyphen ranges" {
   // Malformed hyphen ranges error out.
   assert_range_invalid("1.2.3 - banana")
   assert_range_invalid("1.2.3 - 2.3.4 - 3.0.0")
+}
+
+///|
+test "range partial and wildcard operands" {
+  // Bare partials: `1.2` := `>=1.2.0 <1.3.0`, `1` := `>=1.0.0 <2.0.0`.
+  assert_satisfies("1.2.0", "1.2", true)
+  assert_satisfies("1.2.9", "1.2", true)
+  assert_satisfies("1.3.0", "1.2", false)
+  assert_satisfies("1.1.9", "1.2", false)
+  assert_satisfies("1.0.0", "1", true)
+  assert_satisfies("1.9.9", "1", true)
+  assert_satisfies("2.0.0", "1", false)
+  assert_satisfies("0.9.9", "1", false)
+  // Wildcards behave exactly like the matching bare partial.
+  assert_satisfies("1.2.5", "1.2.x", true)
+  assert_satisfies("1.3.0", "1.2.x", false)
+  assert_satisfies("1.2.5", "1.2.*", true)
+  assert_satisfies("1.5.0", "1.x", true)
+  assert_satisfies("2.0.0", "1.x", false)
+  assert_satisfies("1.5.0", "1.*", true)
+  assert_satisfies("0.5.0", "0.x", true)
+  // Inequality operators shift to the partial's window edge:
+  // `>1.2` := `>=1.3.0`, `<=1.2` := `<1.3.0`, `>1` := `>=2.0.0`.
+  assert_satisfies("1.2.0", ">=1.2", true)
+  assert_satisfies("1.1.9", ">=1.2", false)
+  assert_satisfies("1.3.0", ">1.2", true)
+  assert_satisfies("1.2.9", ">1.2", false)
+  assert_satisfies("1.1.9", "<1.2", true)
+  assert_satisfies("1.2.0", "<1.2", false)
+  assert_satisfies("1.2.9", "<=1.2", true)
+  assert_satisfies("1.3.0", "<=1.2", false)
+  assert_satisfies("2.0.0", ">1", true)
+  assert_satisfies("1.9.9", ">1", false)
+  assert_satisfies("1.9.9", "<=1", true)
+  assert_satisfies("2.0.0", "<=1", false)
+  // Partials also work inside AND sets.
+  assert_satisfies("1.2.5", ">=1.2 <1.3", true)
+  assert_satisfies("1.3.0", ">=1.2 <1.3", false)
+}
+
+///|
+test "range caret and tilde with partial operands" {
+  // `^1.2` := `>=1.2.0 <2.0.0`, `^0.2` := `>=0.2.0 <0.3.0`.
+  assert_satisfies("1.2.0", "^1.2", true)
+  assert_satisfies("1.9.0", "^1.2", true)
+  assert_satisfies("2.0.0", "^1.2", false)
+  assert_satisfies("1.1.9", "^1.2", false)
+  assert_satisfies("0.2.0", "^0.2", true)
+  assert_satisfies("0.2.9", "^0.2", true)
+  assert_satisfies("0.3.0", "^0.2", false)
+  // `^1` := `>=1.0.0 <2.0.0`; `^0` / `^0.0.x` cap at `<1.0.0`.
+  assert_satisfies("1.0.0", "^1", true)
+  assert_satisfies("2.0.0", "^1", false)
+  assert_satisfies("0.9.9", "^0", true)
+  assert_satisfies("1.0.0", "^0", false)
+  assert_satisfies("0.0.9", "^0.0.x", true)
+  assert_satisfies("1.0.0", "^0.0.x", false)
+  assert_satisfies("1.2.3", "^1.2.x", true)
+  assert_satisfies("2.0.0", "^1.2.x", false)
+  // `~1.2` := `>=1.2.0 <1.3.0`, `~1` := `>=1.0.0 <2.0.0`.
+  assert_satisfies("1.2.9", "~1.2", true)
+  assert_satisfies("1.3.0", "~1.2", false)
+  assert_satisfies("1.2.3", "~1.2.x", true)
+  assert_satisfies("1.9.9", "~1", true)
+  assert_satisfies("2.0.0", "~1", false)
+  assert_satisfies("0.9.9", "~0", true)
+  assert_satisfies("1.0.0", "~0", false)
+}
+
+///|
+test "range hyphen ranges with partial endpoints" {
+  // A partial high end covers its whole window.
+  assert_satisfies("1.2.0", "1.2 - 2", true)
+  assert_satisfies("2.9.9", "1.2 - 2", true)
+  assert_satisfies("3.0.0", "1.2 - 2", false)
+  assert_satisfies("1.1.9", "1.2 - 2", false)
+  assert_satisfies("2.3.9", "1.2.3 - 2.3", true)
+  assert_satisfies("2.4.0", "1.2.3 - 2.3", false)
+  assert_satisfies("1.2.2", "1.2.3 - 2.3", false)
+}
+
+///|
+test "range rejects malformed partial operands" {
+  assert_range_invalid("1.2.3.4")
+  assert_range_invalid("1.x.3")
+  assert_range_invalid("1..2")
+  assert_range_invalid(">=banana")
 }
 
 ///|
