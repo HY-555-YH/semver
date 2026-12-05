@@ -8,7 +8,7 @@
 
 ```
 moonbit-semver/
-├── moon.mod               # 模块声明：hy-555-yh/semver（占位名，见文末）
+├── moon.mod               # 模块声明：hy-555-yh/semver
 ├── moon.pkg               # 根包（库本体）
 ├── semver.mbt             # Version 类型、parse、to_string、is_prerelease
 ├── compare.mbt            # SemVer §11 优先级比较、equals / identical / lt/le/gt/ge
@@ -94,12 +94,12 @@ README 中的代码示例单独建了临时可执行包实测，输出
 - 范围只支持单比较符；不支持 AND 集合、`||`、连字符范围、部分版本
   操作数（如 `^1.2`），且不做 npm 的预发布门控——均已写进 README。
 
-## 仍是占位 / 待办
+## 待办
 
-- **模块名 `hy-555-yh/semver` 是占位**：等 Yang 提供真实 GitHub ID 后，需要
-  改 `moon.mod` 的 `name`、`cmd/main/moon.pkg` 的 import、README 中的
-  `moon add hy-555-yh/semver`，并重新 `moon check` 生成 `pkg.generated.mbti`。
-- git 作者为占位 `Yang <yang@example.com>`（本地 git config）。
-- 尚未 `git remote` / push：等真实 GitHub 仓库建好后推送即可（历史已按
-  scaffold → parser → compare → ranges+tests → docs 拆成小提交）。
+- **模块名已定**：`hy-555-yh/semver`，按 Yang 的真实 GitHub ID `HY-555-YH`
+  命名（MoonBit 模块名用小写形式），已改 `moon.mod`、`cmd/main/moon.pkg`、
+  README，并重新 `moon check` / `moon test` 验证通过（12/12）。
+- git 作者邮箱为占位 `yang@example.com`（本地 git config，仅影响本地提交署名）。
+- 尚未 `git remote` / push：等 Yang 在 GitHub 建好公开仓库后推送即可（历史已按
+  scaffold → parser → compare → ranges+tests → docs → rename 拆成小提交）。
 - 尚未在 mooncakes.io 发布；参赛提交时按官方通知确认是否需要发布。
