@@ -56,29 +56,15 @@ fn tilde_upper_bound(base : Version) -> Version {
 }
 
 ///|
-/// Check whether this version satisfies a single-comparator range
-/// expression: an exact version, `=`, `>`, `>=`, `<`, `<=`, `^`
-/// (caret) or `~` (tilde), or the wildcard `*` / `x` / empty string.
-///
-/// Simplifications compared with full npm semver (documented in
-/// the README): only one comparator per expression (no
-/// space-separated AND sets, no `||` unions, no hyphen ranges),
-/// the operand must be a full `major.minor.patch` version, and
-/// there is no special prerelease gating — precedence comparison
-/// is applied uniformly.
-///
-/// Returns `Err(reason)` when the range itself is malformed.
-pub fn Version::satisfies(
+/// Check this version against one single comparator token such as
+/// `>=1.2.3` or `^0.2.3`. The operand must be a full version.
+fn Version::satisfies_single(
   self : Version,
-  range : String,
+  token : String,
 ) -> Result[Bool, String] {
-  let trimmed = range.trim().to_owned()
-  if trimmed.is_empty() || trimmed == "*" || trimmed == "x" || trimmed == "X" {
-    return Ok(true)
-  }
-  let (op, operand) = split_range(trimmed)
+  let (op, operand) = split_range(token)
   let base = match Version::parse(operand) {
-    Err(e) => return Err("invalid range '\{range}': \{e}")
+    Err(e) => return Err("invalid range '\{token}': \{e}")
     Ok(v) => v
   }
   let cmp = self.compare(base)
@@ -91,4 +77,87 @@ pub fn Version::satisfies(
     Caret => Ok(cmp >= 0 && self.compare(caret_upper_bound(base)) < 0)
     Tilde => Ok(cmp >= 0 && self.compare(tilde_upper_bound(base)) < 0)
   }
+}
+
+///|
+/// Check a hyphen range `low - high` (both ends inclusive, npm
+/// semantics for full versions). `parts` is the range text already
+/// split on `" - "`; anything other than exactly two full-version
+/// endpoints is an error.
+fn Version::satisfies_hyphen(
+  self : Version,
+  parts : Array[String],
+  original : String,
+) -> Result[Bool, String] {
+  if parts.length() != 2 {
+    return Err(
+      "invalid hyphen range '\{original}': expected exactly two versions",
+    )
+  }
+  let low = match Version::parse(parts[0].trim().to_owned()) {
+    Err(e) => return Err("invalid hyphen range '\{original}': \{e}")
+    Ok(v) => v
+  }
+  let high = match Version::parse(parts[1].trim().to_owned()) {
+    Err(e) => return Err("invalid hyphen range '\{original}': \{e}")
+    Ok(v) => v
+  }
+  Ok(self.compare(low) >= 0 && self.compare(high) <= 0)
+}
+
+///|
+/// Check whether this version satisfies a range expression.
+///
+/// Supported forms (semantics follow npm semver):
+///
+/// - a single comparator: an exact version, `=`, `>`, `>=`, `<`,
+///   `<=`, `^` (caret) or `~` (tilde);
+/// - the wildcard `*` / `x` / empty string, which matches anything;
+/// - a space-separated AND set of comparators, e.g.
+///   `>=1.0.0 <2.0.0` — every comparator must hold;
+/// - a hyphen range `1.2.3 - 2.3.4`, inclusive at both ends.
+///
+/// Simplifications compared with full npm semver (documented in
+/// the README): no `||` unions, comparator operands must be full
+/// `major.minor.patch` versions, and there is no special
+/// prerelease gating — precedence comparison is applied uniformly.
+///
+/// Returns `Err(reason)` when the range itself is malformed.
+pub fn Version::satisfies(
+  self : Version,
+  range : String,
+) -> Result[Bool, String] {
+  let trimmed = range.trim().to_owned()
+  if trimmed.is_empty() || trimmed == "*" || trimmed == "x" || trimmed == "X" {
+    return Ok(true)
+  }
+  // A hyphen range is the only form whose tokens are not
+  // comparators; the separator is " - " (spaces included), so
+  // hyphens inside prerelease identifiers never trigger it.
+  let hyphen_parts = trimmed.split(" - ").to_array()
+  if hyphen_parts.length() > 1 {
+    let parts : Array[String] = []
+    for p in hyphen_parts {
+      parts.push(p.to_owned())
+    }
+    return self.satisfies_hyphen(parts, trimmed)
+  }
+  // Otherwise the expression is a space-separated AND set of
+  // comparators (a single comparator is a one-element set).
+  let tokens = trimmed.split(" ").to_array()
+  for view in tokens {
+    let token = view.to_owned()
+    if token.is_empty() {
+      continue
+    }
+    if token == "*" || token == "x" || token == "X" {
+      continue
+    }
+    match self.satisfies_single(token) {
+      Err(e) => return Err(e)
+      Ok(false) => return Ok(false)
+      Ok(true) => ()
+    }
+  }
+  Ok(true)
 }

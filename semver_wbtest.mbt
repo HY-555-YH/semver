@@ -195,6 +195,55 @@ test "range rejects malformed ranges" {
 }
 
 ///|
+fn assert_range_invalid(range : String) -> Unit raise {
+  let v = must_parse("1.2.3")
+  match v.satisfies(range) {
+    Ok(got) => fail("expected range '\{range}' to error, got \{got}")
+    Err(_) => ()
+  }
+}
+
+///|
+test "range AND comparator sets" {
+  // `>=1.0.0 <2.0.0`: every comparator must hold.
+  assert_satisfies("1.0.0", ">=1.0.0 <2.0.0", true)
+  assert_satisfies("1.5.3", ">=1.0.0 <2.0.0", true)
+  assert_satisfies("2.0.0", ">=1.0.0 <2.0.0", false)
+  assert_satisfies("0.9.9", ">=1.0.0 <2.0.0", false)
+  // Mixed operators, including caret as one member of the set.
+  assert_satisfies("1.2.3", ">1.2.2 <=1.2.3", true)
+  assert_satisfies("1.2.4", ">1.2.2 <=1.2.3", false)
+  assert_satisfies("1.4.0", "^1.2.3 <1.5.0", true)
+  assert_satisfies("1.6.0", "^1.2.3 <1.5.0", false)
+  // Extra whitespace between comparators is tolerated.
+  assert_satisfies("1.5.0", ">=1.0.0   <2.0.0", true)
+  // A wildcard member of a set imposes no constraint.
+  assert_satisfies("1.5.0", "* >=1.0.0", true)
+  assert_satisfies("0.5.0", "* >=1.0.0", false)
+  // Malformed members make the whole set malformed.
+  assert_range_invalid(">=1.0.0 <banana")
+  assert_range_invalid(">=1.0.0 <")
+}
+
+///|
+test "range hyphen ranges" {
+  // `1.2.3 - 2.3.4` is inclusive at both ends.
+  assert_satisfies("1.2.3", "1.2.3 - 2.3.4", true)
+  assert_satisfies("2.3.4", "1.2.3 - 2.3.4", true)
+  assert_satisfies("1.7.0", "1.2.3 - 2.3.4", true)
+  assert_satisfies("2.3.5", "1.2.3 - 2.3.4", false)
+  assert_satisfies("1.2.2", "1.2.3 - 2.3.4", false)
+  assert_satisfies("3.0.0", "1.2.3 - 2.3.4", false)
+  // Hyphens inside prerelease identifiers are not separators.
+  assert_satisfies("1.0.0-alpha", "1.0.0-alpha - 1.0.0", true)
+  assert_satisfies("1.0.0", "1.0.0-alpha - 1.0.0", true)
+  assert_satisfies("1.0.1", "1.0.0-alpha - 1.0.0", false)
+  // Malformed hyphen ranges error out.
+  assert_range_invalid("1.2.3 - banana")
+  assert_range_invalid("1.2.3 - 2.3.4 - 3.0.0")
+}
+
+///|
 test "Version::new builds a version directly" {
   let v = Version::new(1, 0, 0, prerelease=["alpha"], build="b1")
   assert_eq(v.to_string(), "1.0.0-alpha+b1")
