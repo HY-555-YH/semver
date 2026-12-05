@@ -14,7 +14,7 @@ fn show_parse(text : String) -> @semver.Version {
 
 ///|
 fn main {
-  println("== yang/semver demo ==")
+  println("== hy-555-yh/semver demo ==")
   let a = show_parse("1.2.3")
   let b = show_parse("1.3.0-alpha.1")
   let c = show_parse("2.0.0-rc.1+build.5")

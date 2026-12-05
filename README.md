@@ -1,4 +1,4 @@
-# yang/semver
+# hy-555-yh/semver
 
 > A small, well-tested Semantic Versioning (SemVer 2.0.0) library for MoonBit: parse, compare, and range-check version strings.
 
@@ -16,14 +16,14 @@
 在你的 `moon.mod` 中添加依赖（发布到 mooncakes 后）：
 
 ```
-moon add yang/semver
+moon add hy-555-yh/semver
 ```
 
 在用到它的包的 `moon.pkg` 中导入：
 
 ```
 import {
-  "yang/semver",
+  "hy-555-yh/semver",
 }
 ```
 
@@ -112,7 +112,7 @@ compare 1.2.3 vs 1.3.0-alpha.1 = -1
 ## 目录结构
 
 ```
-moon.mod               模块声明（yang/semver）
+moon.mod               模块声明（hy-555-yh/semver）
 moon.pkg               根包（库本体）
 semver.mbt             Version 类型、解析、to_string
 compare.mbt            优先级比较与相等判断

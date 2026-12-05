@@ -1,4 +1,4 @@
-name = "yang/semver"
+name = "hy-555-yh/semver"
 
 version = "0.1.0"
 

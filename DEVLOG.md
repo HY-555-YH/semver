@@ -1,4 +1,4 @@
-# DEVLOG — yang/semver 开发记录
+# DEVLOG — hy-555-yh/semver 开发记录
 
 为 2026 MoonBit 黑客松（12 月赛季）准备的 SemVer 2.0.0 库，目标是验收要求的
 “小而完整”：MoonBit 为主要语言、公开仓库可追溯提交、README 带可运行示例、
@@ -8,7 +8,7 @@
 
 ```
 moonbit-semver/
-├── moon.mod               # 模块声明：yang/semver（占位名，见文末）
+├── moon.mod               # 模块声明：hy-555-yh/semver（占位名，见文末）
 ├── moon.pkg               # 根包（库本体）
 ├── semver.mbt             # Version 类型、parse、to_string、is_prerelease
 ├── compare.mbt            # SemVer §11 优先级比较、equals / identical / lt/le/gt/ge
@@ -16,7 +16,7 @@ moonbit-semver/
 ├── semver_wbtest.mbt      # 白盒测试，12 个 test
 ├── pkg.generated.mbti     # moon info 生成的公开接口（已提交）
 ├── cmd/main/
-│   ├── moon.pkg           # pkgtype(kind: "executable")，import "yang/semver"
+│   ├── moon.pkg           # pkgtype(kind: "executable")，import "hy-555-yh/semver"
 │   └── main.mbt           # 演示：解析（含非法输入）、比较、范围判断
 ├── README.md              # 中文文档（顶部英文一句话简介），示例已实测可编译运行
 ├── LICENSE                # MIT
@@ -39,7 +39,7 @@ moon test
 # Total tests: 12, passed: 12, failed: 0.
 
 moon run cmd/main
-# == yang/semver demo ==
+# == hy-555-yh/semver demo ==
 # parse 1.2.3 -> 1.2.3
 # parse 1.3.0-alpha.1 -> 1.3.0-alpha.1
 # parse 2.0.0-rc.1+build.5 -> 2.0.0-rc.1+build.5
@@ -96,9 +96,9 @@ README 中的代码示例单独建了临时可执行包实测，输出
 
 ## 仍是占位 / 待办
 
-- **模块名 `yang/semver` 是占位**：等 Yang 提供真实 GitHub ID 后，需要
+- **模块名 `hy-555-yh/semver` 是占位**：等 Yang 提供真实 GitHub ID 后，需要
   改 `moon.mod` 的 `name`、`cmd/main/moon.pkg` 的 import、README 中的
-  `moon add yang/semver`，并重新 `moon check` 生成 `pkg.generated.mbti`。
+  `moon add hy-555-yh/semver`，并重新 `moon check` 生成 `pkg.generated.mbti`。
 - git 作者为占位 `Yang <yang@example.com>`（本地 git config）。
 - 尚未 `git remote` / push：等真实 GitHub 仓库建好后推送即可（历史已按
   scaffold → parser → compare → ranges+tests → docs 拆成小提交）。
