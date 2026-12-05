@@ -9,7 +9,9 @@
 - **解析** `Version::parse`：解析 `major.minor.patch`，可选 `-prerelease`（预发布）和 `+build`（构建元数据）；非法输入返回 `Err(原因)`，原因是一句可读的英文说明（例如前导零、空标识符、非法字符）。
 - **比较** `Version::compare`：严格按 SemVer 2.0.0 第 11 节的优先级（precedence）规则，包括预发布版本之间的比较；构建元数据不参与优先级比较。另有 `lt / le / gt / ge`、`equals`（忽略 build 的优先级相等）和 `identical`（连 build 也相同）。
 - **字符串往返** `Version::to_string`：`parse(v.to_string())` 与原版本相等。
-- **范围判断** `Version::satisfies`：支持精确版本、`=`、`>`、`>=`、`<`、`<=`、`^`（caret）、`~`（tilde），通配符 `*` / `x` / 空字符串，空格连接的 AND 组合（如 `>=1.0.0 <2.0.0`），连字符范围（如 `1.2.3 - 2.3.4`），以及部分版本与通配操作数（`1`、`1.2`、`1.x`、`1.2.*`，也可跟在 `^` / `~` 与比较符后面）。语义与 npm semver 对齐（见下方“简化说明”）。
+- **标准 trait**：`Version` 实现了 `Show`（字符串插值 `"\{v}"` 输出规范形式）、`Eq`（优先级相等，忽略 build）和 `Compare`（第 11 节优先级），因此可以直接用 `==`、`<` 等运算符，也能对 `Array[Version]` 调用 `.sort()` 等通用算法。
+- **范围判断** `Version::satisfies`：支持精确版本、`=`、`>`、`>=`、`<`、`<=`、`^`（caret）、`~`（tilde），通配符 `*` / `x` / 空字符串，空格连接的 AND 组合（如 `>=1.0.0 <2.0.0`），连字符范围（如 `1.2.3 - 2.3.4`），`||` 并集，以及部分版本与通配操作数（`1`、`1.2`、`1.x`、`1.2.*`，也可跟在 `^` / `~` 与比较符后面）；运算符与版本之间可留空白（`>= 1.0.0`）。语义与 npm semver 对齐（边界见下方“支持边界”）。
+- **编译型范围** `Range::parse` / `Range::matches`：把范围表达式解析一次（整表先校验，任一分支畸形都会报错），再反复匹配多个版本，适合依赖求解等高频场景；`satisfies` 本身就是基于它实现的。
 
 ## 快速开始
 
@@ -71,6 +73,9 @@ fn main {
 | `Version::lt/le/gt/ge(other) -> Bool` | 便捷比较 |
 | `Version::is_prerelease() -> Bool` | 是否为预发布版本 |
 | `Version::satisfies(range) -> Result[Bool, String]` | 范围判断 |
+| `Range::parse(String) -> Result[Range, String]` | 把范围表达式编译成可复用的 `Range` |
+| `Range::matches(Version) -> Bool` | 用编译好的 `Range` 匹配一个版本 |
+| trait `Show` / `Eq` / `Compare` | 插值输出 / `==` 等运算符 / 排序等通用算法 |
 
 ## 运行演示与测试
 
@@ -80,7 +85,7 @@ fn main {
 # 运行演示（解析、比较、范围判断）
 moon run cmd/main
 
-# 运行全部测试（18 个测试）
+# 运行全部测试（29 个测试：白盒 + 黑盒）
 moon test
 
 # 类型检查与格式化
@@ -102,26 +107,46 @@ compare 1.2.3 vs 1.3.0-alpha.1 = -1
 
 - **错误处理用 `Result` 而不是异常**：解析是本库最容易失败的操作，`Result[Version, String]` 让调用方能把失败原因直接展示给用户，测试也更容易写。
 - **预发布标识符的字典序自己实现**：MoonBit 内置的 `String::compare` 并不给出 SemVer 要求的纯 ASCII 字典序，所以 `compare.mbt` 中按字符逐个比较；数字标识符按数值比较（利用“禁止前导零”这一规则，先比长度再比字典序）。
-- **范围语义的简化**（相对完整的 npm semver）：范围表达式已支持单比较符、空格连接的 AND 集合、连字符范围，以及 `1` / `1.2` / `1.2.x` 这类部分版本操作数；仍保留两处简化：
-  1. 不支持 `||` 并集（npm 里用 `||` 连接多组范围取并集）；
-  2. 不做 npm 的预发布“门控”规则（即同一组 core 版本才允许预发布命中），统一按优先级比较。
-  
-  这些简化都在 `range.mbt` 的文档注释中注明；已支持的形式覆盖了依赖声明里的绝大多数日常写法。
+- **范围先编译后匹配**：`satisfies` 与 `Range::parse` 共用同一套解析与校验，整个表达式在匹配前完整校验，任何一处畸形都会返回 `Err`，与 npm 先解析后匹配的模型一致。支持与不支持的边界见下方“支持边界”。
+
+## 支持边界
+
+范围表达式（语义对齐 npm semver）：
+
+| 形式 | 状态 |
+| --- | --- |
+| 单个比较符：精确、`=`、`>`、`>=`、`<`、`<=`、`^`、`~` | ✅ 支持 |
+| 运算符与版本之间留空白（`>= 1.0.0`，含 Tab） | ✅ 支持 |
+| 部分 / 通配操作数：`1`、`1.2`、`1.x`、`1.2.*`（含 `^1.2`、`~1` 等） | ✅ 支持 |
+| 空格连接的 AND 集合：`>=1.0.0 <2.0.0` | ✅ 支持 |
+| 连字符范围：`1.2.3 - 2.3.4`（端点可为部分版本） | ✅ 支持 |
+| `||` 并集（每个分支都会被校验） | ✅ 支持 |
+| 编译型范围：`Range::parse` + `Range::matches` | ✅ 支持 |
+| npm 预发布“门控”（范围含预发布比较符时，仅同 core 的预发布版本可命中） | ❌ 明确不支持：所有版本统一按优先级比较 |
+
+其他边界：版本号各分量上限为 2,147,483,646（Int32 最大值减 1，保证范围边界的 +1 运算不溢出），超出会返回明确的报错。
 
 ## 目录结构
 
 ```
 moon.mod               模块声明（hy-555-yh/semver）
 moon.pkg               根包（库本体）
-semver.mbt             Version 类型、解析、to_string
-compare.mbt            优先级比较与相等判断
-range.mbt              范围表达式判断
-semver_wbtest.mbt      测试（解析 / 比较链 / 范围 / 往返）
+semver.mbt             Version 类型、解析、to_string、Show 实现
+compare.mbt            优先级比较、相等判断、Eq / Compare 实现
+range.mbt              范围表达式：解析、编译型 Range、匹配
+semver_wbtest.mbt      白盒测试（解析 / 比较链 / 范围 / trait / 边界）
+semver_test.mbt        黑盒测试（只用公开 API，模拟外部使用者）
 cmd/main/main.mbt      可运行演示
 pkg.generated.mbti     moon info 生成的公开接口
-.github/workflows/     CI：moon fmt --check / check / test
+.github/workflows/     CI：moon fmt --check / check / test / run 演示
 CHANGELOG.md           版本变更记录
 ```
+
+## 开源合规与参考来源
+
+- 本库为**原创实现**，未移植或拷贝任何第三方项目的代码。
+- 语义依据仅作规范与行为参考：SemVer 2.0.0 规范（[semver.org](https://semver.org)，采用 CC BY 3.0 许可）与 npm `node-semver` 公开文档中的范围语义（含其 caret 对照表）。
+- 本项目许可证为 MIT，见 [LICENSE](LICENSE)。
 
 ## 许可证
 

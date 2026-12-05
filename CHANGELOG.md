@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-06
+
+### Added
+
+- Compiled ranges: `Range::parse` parses a range expression
+  once (validating the whole expression up front) and
+  `Range::matches` tests versions against it.
+  `Version::satisfies` is now implemented on top of them.
+- `||` unions in range expressions: a version satisfies the
+  expression when it satisfies at least one branch; every
+  branch is validated, so a malformed branch fails the whole
+  expression even if another branch would have matched.
+- Whitespace tolerance between an operator and its version,
+  npm-style: `>= 1.0.0`, `^ 1.2.3`, tabs included.
+- Trait implementations for `Version`: `Show` (canonical
+  rendering, identical output to `to_string`), `Eq`
+  (precedence equality, build metadata ignored) and `Compare`
+  (SemVer 2.0.0 §11 precedence). These enable the `==` / `!=` /
+  `<` / `<=` / `>` / `>=` operators, `Array::sort`, string
+  interpolation and other generic algorithms.
+- A black-box test suite (`semver_test.mbt`) that exercises
+  only the public API as an external consumer would; the demo
+  in `cmd/main` additionally covers sorting, compiled ranges,
+  unions and AND sets, and CI now runs the demo as a step.
+
+### Fixed
+
+- `^0.0.x` and `^0.0` upper bound: both were capped at
+  `<1.0.0`, so `0.1.0` wrongly satisfied `^0.0.x`. Per npm's
+  caret table both desugar to `>=0.0.0 <0.1.0`; a regression
+  test pins this down.
+
+### Changed
+
+- The number-parsing overflow cap was raised from 100,000,000
+  to 2,147,483,646 (Int32 max minus 1), so every accepted
+  component still leaves headroom for the +1 arithmetic used
+  by range bound computations.
+- `RangeOp` is no longer part of the public API; it is a
+  private implementation detail of range parsing.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
