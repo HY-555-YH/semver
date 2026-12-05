@@ -6,16 +6,6 @@ package "hy-555-yh/semver"
 // Errors
 
 // Types and methods
-pub(all) enum RangeOp {
-  Exact
-  Greater
-  GreaterEq
-  Less
-  LessEq
-  Caret
-  Tilde
-}
-
 pub(all) struct Version {
   major : Int32
   minor : Int32

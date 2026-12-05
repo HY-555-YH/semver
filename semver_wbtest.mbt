@@ -331,6 +331,66 @@ test "range rejects malformed partial operands" {
 }
 
 ///|
+test "range caret 0.0 partial upper bound (regression)" {
+  // npm caret table (node-semver README): `^0.0.x` and `^0.0`
+  // both desugar to `>=0.0.0 <0.1.0`. A previous version of
+  // caret_upper_bound_partial capped them at <1.0.0, so 0.1.0
+  // wrongly satisfied `^0.0.x`.
+  assert_satisfies("0.0.0", "^0.0.x", true)
+  assert_satisfies("0.0.9", "^0.0.x", true)
+  assert_satisfies("0.1.0", "^0.0.x", false)
+  assert_satisfies("0.0.9", "^0.0", true)
+  assert_satisfies("0.1.0", "^0.0", false)
+  assert_satisfies("0.9.9", "^0.0", false)
+  // With only the major specified, the cap stays at 1.0.0.
+  assert_satisfies("0.9.9", "^0", true)
+  assert_satisfies("1.0.0", "^0", false)
+  assert_satisfies("0.9.9", "^0.x", true)
+  assert_satisfies("1.0.0", "^0.x", false)
+}
+
+///|
+test "range unions" {
+  // A version satisfies a union when any branch matches.
+  assert_satisfies("1.5.0", "^1.0.0 || ^2.0.0", true)
+  assert_satisfies("2.5.0", "^1.0.0 || ^2.0.0", true)
+  assert_satisfies("3.0.0", "^1.0.0 || ^2.0.0", false)
+  assert_satisfies("0.5.0", "^1.0.0 || ^2.0.0", false)
+  assert_satisfies("0.5.0", "<1.0.0 || >=2.0.0", true)
+  assert_satisfies("1.5.0", "<1.0.0 || >=2.0.0", false)
+  // Branches may be AND sets or hyphen ranges.
+  assert_satisfies("1.5.0", ">=1.0.0 <2.0.0 || >=3.0.0", true)
+  assert_satisfies("3.5.0", ">=1.0.0 <2.0.0 || >=3.0.0", true)
+  assert_satisfies("2.5.0", "1.2.3 - 2.3.4 || ^3.0.0", false)
+  assert_satisfies("3.5.0", "1.2.3 - 2.3.4 || ^3.0.0", true)
+  // No whitespace around || is fine too.
+  assert_satisfies("2.5.0", "^1.0.0||^2.0.0", true)
+  // Every branch is validated: a malformed branch errors even
+  // when another branch matches (the probe version is 1.2.3).
+  assert_range_invalid("1.2.3 || banana")
+  assert_range_invalid("banana || 1.2.3")
+  assert_range_invalid("^1.0.0 || >=")
+}
+
+///|
+test "range operator whitespace" {
+  // npm tolerates whitespace between operator and version.
+  assert_satisfies("1.5.0", ">= 1.0.0 < 2.0.0", true)
+  assert_satisfies("2.0.0", ">= 1.0.0 < 2.0.0", false)
+  assert_satisfies("1.2.3", ">= 1.2.3", true)
+  assert_satisfies("1.2.3", "^ 1.2.3", true)
+  assert_satisfies("1.9.0", "^ 1.2.3", true)
+  assert_satisfies("1.2.3", "= 1.2.3", true)
+  assert_satisfies("1.2.3", "~ 1.2.3", true)
+  // Tabs count as whitespace separators too.
+  assert_satisfies("1.5.0", ">=1.0.0\t<2.0.0", true)
+  assert_satisfies("1.5.0", ">= 1.0.0\t< 2.0.0", true)
+  // A dangling operator with no operand is malformed.
+  assert_range_invalid(">=")
+  assert_range_invalid(">=1.0.0 >")
+}
+
+///|
 test "Version::new builds a version directly" {
   let v = Version::new(1, 0, 0, prerelease=["alpha"], build="b1")
   assert_eq(v.to_string(), "1.0.0-alpha+b1")

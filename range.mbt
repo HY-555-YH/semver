@@ -1,6 +1,8 @@
 ///|
 /// The comparison operators supported in a range expression.
-pub(all) enum RangeOp {
+/// Package-private: an implementation detail of range parsing,
+/// not part of the public API.
+priv enum RangeOp {
   Exact
   Greater
   GreaterEq
@@ -131,17 +133,24 @@ fn partial_upper_bound(base : Version, specified : Int32) -> Version {
 
 ///|
 /// Exclusive upper bound for a caret range over a partial version,
-/// following npm: `^1.2` := `>=1.2.0 <2.0.0`,
-/// `^0.2` := `>=0.2.0 <0.3.0`, while `^0`, `^0.0` and `^0.0.x`
-/// all cap at `<1.0.0` (no non-zero component was specified, so
-/// the major is the leftmost component that may not change).
+/// following npm's caret table (node-semver README, "Caret
+/// Ranges"): `^1.2` := `>=1.2.0 <2.0.0`,
+/// `^0.2` := `>=0.2.0 <0.3.0`, `^0.x` := `>=0.0.0 <1.0.0`, and
+/// `^0.0.x` / `^0.0` := `>=0.0.0 <0.1.0` — a missing patch stays
+/// flexible even when major and minor are both 0, so with the
+/// minor specified as 0 the cap is the next minor, not 1.0.0.
 fn caret_upper_bound_partial(base : Version, specified : Int32) -> Version {
   if base.major > 0 {
     Version::new(base.major + 1, 0, 0)
-  } else if specified >= 2 && base.minor > 0 {
+  } else if specified == 1 {
+    // Only the major was specified (`^0`, `^0.x`): cap at 1.0.0.
+    Version::new(1, 0, 0)
+  } else if base.minor > 0 {
     Version::new(0, base.minor + 1, 0)
   } else {
-    Version::new(1, 0, 0)
+    // Major and minor both specified and both zero (`^0.0`,
+    // `^0.0.x`): cap at 0.1.0 per the npm caret table.
+    Version::new(0, 1, 0)
   }
 }
 
@@ -235,31 +244,53 @@ fn Version::satisfies_hyphen(
 }
 
 ///|
-/// Check whether this version satisfies a range expression.
-///
-/// Supported forms (semantics follow npm semver):
-///
-/// - a single comparator: an exact version, `=`, `>`, `>=`, `<`,
-///   `<=`, `^` (caret) or `~` (tilde);
-/// - partial and wildcard operands: `1`, `1.2`, `1.x`, `1.2.*`
-///   (`1.2` := `>=1.2.0 <1.3.0`, `1` := `>=1.0.0 <2.0.0`), also
-///   after `^` / `~` and the inequality operators;
-/// - the wildcard `*` / `x` / empty string, which matches anything;
-/// - a space-separated AND set of comparators, e.g.
-///   `>=1.0.0 <2.0.0` — every comparator must hold;
-/// - a hyphen range `1.2.3 - 2.3.4`, inclusive at both ends, whose
-///   endpoints may also be partial versions.
-///
-/// Simplifications compared with full npm semver (documented in
-/// the README): no `||` unions, and no special prerelease
-/// gating — precedence comparison is applied uniformly.
-///
-/// Returns `Err(reason)` when the range itself is malformed.
-pub fn Version::satisfies(
+/// Split a string on runs of whitespace (space, tab, CR, LF),
+/// dropping the empty pieces.
+fn split_whitespace(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut current = StringBuilder()
+  let mut has_current = false
+  for c in text {
+    if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+      if has_current {
+        out.push(current.to_string())
+        current = StringBuilder()
+        has_current = false
+      }
+    } else {
+      current.write_char(c)
+      has_current = true
+    }
+  }
+  if has_current {
+    out.push(current.to_string())
+  }
+  out
+}
+
+///|
+/// True for a token that is only an operator (`>=`, `^`, …) with
+/// no version attached. npm tolerates whitespace between an
+/// operator and its version (`>= 1.0.0`), which tokenization
+/// splits into such a bare operator plus a separate operand.
+fn is_bare_operator(token : String) -> Bool {
+  token == ">" ||
+  token == ">=" ||
+  token == "<" ||
+  token == "<=" ||
+  token == "=" ||
+  token == "^" ||
+  token == "~"
+}
+
+///|
+/// Check one `||`-free branch of a range expression: a hyphen
+/// range or a whitespace-separated AND set of comparators.
+fn Version::satisfies_branch(
   self : Version,
-  range : String,
+  branch : String,
 ) -> Result[Bool, String] {
-  let trimmed = range.trim().to_owned()
+  let trimmed = branch.trim().to_owned()
   if trimmed.is_empty() || trimmed == "*" || trimmed == "x" || trimmed == "X" {
     return Ok(true)
   }
@@ -274,22 +305,77 @@ pub fn Version::satisfies(
     }
     return self.satisfies_hyphen(parts, trimmed)
   }
-  // Otherwise the expression is a space-separated AND set of
+  // Otherwise the branch is a whitespace-separated AND set of
   // comparators (a single comparator is a one-element set).
-  let tokens = trimmed.split(" ").to_array()
-  for view in tokens {
-    let token = view.to_owned()
-    if token.is_empty() {
-      continue
-    }
+  let tokens = split_whitespace(trimmed)
+  let mut i = 0
+  while i < tokens.length() {
+    let token = tokens[i]
+    i = i + 1
     if token == "*" || token == "x" || token == "X" {
       continue
     }
-    match self.satisfies_single(token) {
+    // Re-attach an operand that whitespace split off its
+    // operator (`>= 1.0.0`, `^ 1.2.3`, tabs included).
+    let effective = if is_bare_operator(token) {
+      if i >= tokens.length() {
+        return Err(
+          "invalid range '\{trimmed}': operator '\{token}' needs a version",
+        )
+      }
+      let merged = token + tokens[i]
+      i = i + 1
+      merged
+    } else {
+      token
+    }
+    match self.satisfies_single(effective) {
       Err(e) => return Err(e)
       Ok(false) => return Ok(false)
       Ok(true) => ()
     }
   }
   Ok(true)
+}
+
+///|
+/// Check whether this version satisfies a range expression.
+///
+/// Supported forms (semantics follow npm semver):
+///
+/// - a single comparator: an exact version, `=`, `>`, `>=`, `<`,
+///   `<=`, `^` (caret) or `~` (tilde), with optional whitespace
+///   between the operator and the version (`>= 1.0.0`);
+/// - partial and wildcard operands: `1`, `1.2`, `1.x`, `1.2.*`
+///   (`1.2` := `>=1.2.0 <1.3.0`, `1` := `>=1.0.0 <2.0.0`), also
+///   after `^` / `~` and the inequality operators;
+/// - the wildcard `*` / `x` / empty string, which matches anything;
+/// - a whitespace-separated AND set of comparators, e.g.
+///   `>=1.0.0 <2.0.0` — every comparator must hold;
+/// - a hyphen range `1.2.3 - 2.3.4`, inclusive at both ends, whose
+///   endpoints may also be partial versions;
+/// - a union of any of the above joined by `||` — the version
+///   satisfies the expression when it satisfies at least one
+///   branch. Every branch is validated: a malformed branch makes
+///   the whole expression an error, even when another branch
+///   would have matched.
+///
+/// Simplification compared with full npm semver (documented in
+/// the README): no special prerelease gating — precedence
+/// comparison is applied uniformly.
+///
+/// Returns `Err(reason)` when the range itself is malformed.
+pub fn Version::satisfies(
+  self : Version,
+  range : String,
+) -> Result[Bool, String] {
+  let branches = range.split("||").to_array()
+  let mut matched = false
+  for view in branches {
+    match self.satisfies_branch(view.to_owned()) {
+      Err(e) => return Err(e)
+      Ok(hit) => if hit { matched = true }
+    }
+  }
+  Ok(matched)
 }
