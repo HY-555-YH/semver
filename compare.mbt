@@ -129,3 +129,21 @@ pub fn Version::gt(self : Version, other : Version) -> Bool {
 pub fn Version::ge(self : Version, other : Version) -> Bool {
   self.compare(other) >= 0
 }
+
+///|
+/// `Eq` for `Version` is precedence equality: build metadata is
+/// ignored, exactly like `Version::equals`, so the `==` / `!=`
+/// operators agree with `compare` returning 0. Use
+/// `Version::identical` when build metadata must also match.
+pub impl Eq for Version with fn equal(x, y) {
+  Version::compare(x, y) == 0
+}
+
+///|
+/// `Compare` for `Version` is SemVer 2.0.0 §11 precedence,
+/// delegating to the inherent `Version::compare`. This powers
+/// the `<` / `<=` / `>` / `>=` operators and generic algorithms
+/// such as `Array::sort`.
+pub impl Compare for Version with fn compare(x, y) {
+  Version::compare(x, y)
+}

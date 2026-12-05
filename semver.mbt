@@ -74,11 +74,16 @@ fn parse_number(part : String, what : String) -> Result[Int32, String] {
   }
   let mut value : Int32 = 0
   for c in part {
-    // Guard against overflow on absurdly long numbers.
-    if value > 100_000_000 {
+    let digit = c.to_int() - '0'.to_int()
+    // Overflow guard: a component may be at most 2_147_483_646
+    // (Int32 max minus 1). Range bound computations add 1 to a
+    // component (e.g. the caret upper bound is major + 1), so
+    // every accepted component must leave headroom for that
+    // increment without overflowing Int32.
+    if value > 214_748_364 || (value == 214_748_364 && digit > 6) {
       return Err("\{what} is too large, got '\{part}'")
     }
-    value = value * 10 + (c.to_int() - '0'.to_int())
+    value = value * 10 + digit
   }
   Ok(value)
 }
@@ -214,4 +219,14 @@ pub fn Version::to_string(self : Version) -> String {
 /// True when this version is a prerelease (e.g. `1.0.0-alpha`).
 pub fn Version::is_prerelease(self : Version) -> Bool {
   self.prerelease.length() > 0
+}
+
+///|
+/// `Show` for `Version`: renders exactly what the inherent
+/// `Version::to_string` produces, so string interpolation
+/// (`"\{v}"`) and generic printing yield the canonical SemVer
+/// form. The inherent method remains the single implementation;
+/// this impl delegates to it.
+pub impl Show for Version with fn to_string(self) {
+  Version::to_string(self)
 }

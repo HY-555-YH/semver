@@ -6,6 +6,14 @@ package "hy-555-yh/semver"
 // Errors
 
 // Types and methods
+pub struct Range {
+  branches : Array[RangeBranch]
+}
+pub fn Range::matches(Self, Version) -> Bool
+pub fn Range::parse(String) -> Result[Self, String]
+
+type RangeBranch
+
 pub(all) struct Version {
   major : Int32
   minor : Int32
@@ -25,6 +33,9 @@ pub fn Version::new(Int32, Int32, Int32, prerelease? : Array[String], build? : S
 pub fn Version::parse(String) -> Result[Self, String]
 pub fn Version::satisfies(Self, String) -> Result[Bool, String]
 pub fn Version::to_string(Self) -> String
+pub impl Compare for Version
+pub impl Eq for Version
+pub impl Show for Version
 
 // Type aliases
 

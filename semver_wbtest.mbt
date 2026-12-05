@@ -391,6 +391,108 @@ test "range operator whitespace" {
 }
 
 ///|
+test "parse number overflow boundary" {
+  // The cap is 2_147_483_646 (Int32 max minus 1), so that range
+  // code can always add 1 to a parsed component safely.
+  let v = must_parse("2147483646.0.0")
+  assert_eq(v.major, 2147483646)
+  assert_eq(must_parse("0.2147483646.0").minor, 2147483646)
+  assert_invalid("2147483647.0.0")
+  assert_invalid("2147483648.0.0")
+  assert_invalid("0.2147483647.0")
+  assert_invalid("99999999999999999999.0.0")
+  // The same guard applies to range operands.
+  assert_range_invalid(">=2147483647")
+}
+
+///|
+test "traits Show Eq Compare" {
+  let a = must_parse("1.0.0+aaa")
+  let b = must_parse("1.0.0+bbb")
+  // Eq is precedence equality: build metadata is ignored, so
+  // == agrees with equals() and with compare() == 0.
+  assert_eq(a == b, true)
+  assert_eq(a != b, false)
+  assert_eq(a == must_parse("1.0.1"), false)
+  assert_eq(a.equals(b), true)
+  // Compare powers the relational operators.
+  assert_eq(must_parse("1.0.0-alpha") < must_parse("1.0.0"), true)
+  assert_eq(must_parse("2.0.0") > must_parse("1.9.9"), true)
+  assert_eq(a <= b, true)
+  assert_eq(a >= b, true)
+  assert_eq(must_parse("1.0.0") <= must_parse("1.0.0-alpha"), false)
+  // Show renders the canonical form, identical to to_string().
+  assert_eq("\{a}", "1.0.0+aaa")
+  for s in ["0.0.0", "1.2.3", "1.0.0-alpha.1", "2.0.0-rc.1+build.5"] {
+    let v = must_parse(s)
+    assert_eq("\{v}", v.to_string())
+    assert_eq("\{v}", s)
+  }
+}
+
+///|
+test "traits Array sort orders by precedence" {
+  let versions = [
+    must_parse("1.0.0"),
+    must_parse("1.0.0-rc.1"),
+    must_parse("0.9.9"),
+    must_parse("1.0.0-alpha"),
+    must_parse("2.0.0"),
+    must_parse("1.0.0-beta.11"),
+    must_parse("1.0.0-beta.2"),
+  ]
+  versions.sort()
+  let expected = [
+    "0.9.9", "1.0.0-alpha", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+    "2.0.0",
+  ]
+  assert_eq(versions.length(), expected.length())
+  for i = 0; i < expected.length(); i = i + 1 {
+    assert_eq(versions[i].to_string(), expected[i])
+  }
+}
+
+///|
+fn must_compile_range(text : String) -> Range raise {
+  match Range::parse(text) {
+    Ok(r) => r
+    Err(e) => fail("expected range '\{text}' to compile, got error: \{e}")
+  }
+}
+
+///|
+test "Range compile once match many" {
+  let r = must_compile_range("^1.2.3 || ~2.0.0")
+  assert_eq(r.matches(must_parse("1.2.3")), true)
+  assert_eq(r.matches(must_parse("1.9.9")), true)
+  assert_eq(r.matches(must_parse("2.0.7")), true)
+  assert_eq(r.matches(must_parse("2.1.0")), false)
+  assert_eq(r.matches(must_parse("3.0.0")), false)
+  assert_eq(r.matches(must_parse("1.2.2")), false)
+  let window = must_compile_range(">=1.0.0 <2.0.0")
+  assert_eq(window.matches(must_parse("1.9.9")), true)
+  assert_eq(window.matches(must_parse("2.0.0")), false)
+  let hyphen = must_compile_range("1.2.3 - 2.3.4")
+  assert_eq(hyphen.matches(must_parse("2.3.4")), true)
+  assert_eq(hyphen.matches(must_parse("2.3.5")), false)
+  // Malformed expressions fail at compile time, not match time.
+  match Range::parse(">=banana") {
+    Ok(_) => fail("expected '>=banana' to fail compilation")
+    Err(_) => ()
+  }
+  match Range::parse("1.2.3 || banana") {
+    Ok(_) => fail("expected union with bad branch to fail compilation")
+    Err(_) => ()
+  }
+  // satisfies is implemented on Range and agrees with it.
+  let v = must_parse("1.5.0")
+  match v.satisfies("^1.2.3 || ~2.0.0") {
+    Ok(got) => assert_eq(got, r.matches(v))
+    Err(e) => fail("satisfies unexpectedly errored: \{e}")
+  }
+}
+
+///|
 test "Version::new builds a version directly" {
   let v = Version::new(1, 0, 0, prerelease=["alpha"], build="b1")
   assert_eq(v.to_string(), "1.0.0-alpha+b1")

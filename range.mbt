@@ -155,92 +155,211 @@ fn caret_upper_bound_partial(base : Version, specified : Int32) -> Version {
 }
 
 ///|
-/// Check this version against one single comparator token such as
-/// `>=1.2.3`, `^0.2.3` or `1.2.x`. The operand may be a full or a
-/// partial version (see `parse_partial_operand`).
-fn Version::satisfies_single(
-  self : Version,
-  token : String,
-) -> Result[Bool, String] {
+/// One compiled comparator: an operator plus its operand, the
+/// operand already filled out to a full version together with
+/// the number of leading numeric components that were actually
+/// specified (see `parse_partial_operand`). `specified` is 1–3;
+/// all-wildcard operands are dropped at parse time instead.
+priv struct RangeComparator {
+  op : RangeOp
+  base : Version
+  specified : Int32
+}
+
+///|
+/// One `||` branch of a compiled range.
+enum RangeBranch {
+  /// Every comparator must hold; an empty set matches anything
+  /// (an empty or all-wildcard branch).
+  AndSet(Array[RangeComparator])
+  /// A hyphen range `low - high`: `high` is the filled-out high
+  /// endpoint and `high_specified` how much of it was actually
+  /// written (a partial high end covers its whole window).
+  Hyphen(Version, Version, Int32)
+}
+
+///|
+/// A range expression parsed once into a reusable form. Parse
+/// with `Range::parse`, then test any number of versions with
+/// `Range::matches` — cheaper and clearer than re-parsing the
+/// expression for every version via `Version::satisfies`.
+pub struct Range {
+  branches : Array[RangeBranch]
+}
+
+///|
+/// Compile one comparator token such as `>=1.2.3`, `^0.2.3` or
+/// `1.2.x`. Returns `None` when the operand is all wildcards
+/// (`*`, `>=*`, …): such a comparator imposes no constraint —
+/// except that `>` / `<` with a wildcard operand are malformed,
+/// since they would exclude everything or nothing at all.
+fn parse_comparator(token : String) -> Result[RangeComparator?, String] {
   let (op, operand) = split_range(token)
   let (base, specified) = match parse_partial_operand(operand) {
     Err(e) => return Err("invalid range '\{token}': \{e}")
     Ok(pair) => pair
   }
   if specified == 0 {
-    // The operand was nothing but wildcards, e.g. `>=*`.
     return match op {
-      Exact | GreaterEq | LessEq | Caret | Tilde => Ok(true)
       Greater | Less =>
         Err("invalid range '\{token}': operator needs a version")
+      _ => Ok(None)
     }
   }
-  let cmp = self.compare(base)
+  Ok(Some({ op, base, specified, }))
+}
+
+///|
+/// Compile one `||` branch: a hyphen range or a
+/// whitespace-separated AND set of comparators.
+fn parse_range_branch(branch : String) -> Result[RangeBranch, String] {
+  let trimmed = branch.trim().to_owned()
+  if trimmed.is_empty() || trimmed == "*" || trimmed == "x" || trimmed == "X" {
+    return Ok(AndSet([]))
+  }
+  // A hyphen range is the only form whose tokens are not
+  // comparators; the separator is " - " (spaces included), so
+  // hyphens inside prerelease identifiers never trigger it.
+  let hyphen_views = trimmed.split(" - ").to_array()
+  if hyphen_views.length() > 1 {
+    if hyphen_views.length() != 2 {
+      return Err(
+        "invalid hyphen range '\{trimmed}': expected exactly two versions",
+      )
+    }
+    let (low, _) = match
+      parse_partial_operand(hyphen_views[0].to_owned().trim().to_owned()) {
+      Err(e) => return Err("invalid hyphen range '\{trimmed}': \{e}")
+      Ok(pair) => pair
+    }
+    let (high, high_specified) = match
+      parse_partial_operand(hyphen_views[1].to_owned().trim().to_owned()) {
+      Err(e) => return Err("invalid hyphen range '\{trimmed}': \{e}")
+      Ok(pair) => pair
+    }
+    return Ok(Hyphen(low, high, high_specified))
+  }
+  // Otherwise the branch is a whitespace-separated AND set of
+  // comparators (a single comparator is a one-element set).
+  let comparators : Array[RangeComparator] = []
+  let tokens = split_whitespace(trimmed)
+  let mut i = 0
+  while i < tokens.length() {
+    let token = tokens[i]
+    i = i + 1
+    if token == "*" || token == "x" || token == "X" {
+      continue
+    }
+    // Re-attach an operand that whitespace split off its
+    // operator (`>= 1.0.0`, `^ 1.2.3`, tabs included).
+    let effective = if is_bare_operator(token) {
+      if i >= tokens.length() {
+        return Err(
+          "invalid range '\{trimmed}': operator '\{token}' needs a version",
+        )
+      }
+      let merged = token + tokens[i]
+      i = i + 1
+      merged
+    } else {
+      token
+    }
+    match parse_comparator(effective) {
+      Err(e) => return Err(e)
+      Ok(Some(comp)) => comparators.push(comp)
+      Ok(None) => ()
+    }
+  }
+  Ok(AndSet(comparators))
+}
+
+///|
+/// Test a version against one compiled comparator.
+fn comparator_matches(version : Version, comp : RangeComparator) -> Bool {
+  let base = comp.base
+  let specified = comp.specified
+  let cmp = version.compare(base)
   if specified == 3 {
-    return match op {
-      Exact => Ok(cmp == 0)
-      Greater => Ok(cmp > 0)
-      GreaterEq => Ok(cmp >= 0)
-      Less => Ok(cmp < 0)
-      LessEq => Ok(cmp <= 0)
-      Caret => Ok(cmp >= 0 && self.compare(caret_upper_bound(base)) < 0)
-      Tilde => Ok(cmp >= 0 && self.compare(tilde_upper_bound(base)) < 0)
+    return match comp.op {
+      Exact => cmp == 0
+      Greater => cmp > 0
+      GreaterEq => cmp >= 0
+      Less => cmp < 0
+      LessEq => cmp <= 0
+      Caret => cmp >= 0 && version.compare(caret_upper_bound(base)) < 0
+      Tilde => cmp >= 0 && version.compare(tilde_upper_bound(base)) < 0
     }
   }
   // Partial operand: npm desugars it into a [base, upper) window
   // for exact/tilde, and shifts the comparison point for the
   // inequality operators (`>1.2` := `>=1.3.0`, `<=1.2` := `<1.3.0`).
   let upper = partial_upper_bound(base, specified)
-  match op {
-    Exact => Ok(cmp >= 0 && self.compare(upper) < 0)
-    Greater => Ok(self.compare(upper) >= 0)
-    GreaterEq => Ok(cmp >= 0)
-    Less => Ok(cmp < 0)
-    LessEq => Ok(self.compare(upper) < 0)
+  match comp.op {
+    Exact => cmp >= 0 && version.compare(upper) < 0
+    Greater => version.compare(upper) >= 0
+    GreaterEq => cmp >= 0
+    Less => cmp < 0
+    LessEq => version.compare(upper) < 0
     Caret =>
-      Ok(
-        cmp >= 0 && self.compare(caret_upper_bound_partial(base, specified)) < 0,
-      )
-    Tilde => Ok(cmp >= 0 && self.compare(upper) < 0)
+      cmp >= 0 &&
+      version.compare(caret_upper_bound_partial(base, specified)) < 0
+    Tilde => cmp >= 0 && version.compare(upper) < 0
   }
 }
 
 ///|
-/// Check a hyphen range `low - high` (npm semantics). Endpoints
-/// may be partial versions: a partial high end covers its whole
-/// window, so `1.2.3 - 2.3` runs up to (but excluding) `2.4.0`,
-/// and `1.2 - 2` up to (but excluding) `3.0.0`. `parts` is the
-/// range text already split on `" - "`; anything other than
-/// exactly two endpoints is an error.
-fn Version::satisfies_hyphen(
-  self : Version,
-  parts : Array[String],
-  original : String,
-) -> Result[Bool, String] {
-  if parts.length() != 2 {
-    return Err(
-      "invalid hyphen range '\{original}': expected exactly two versions",
-    )
+/// Test a version against one compiled branch.
+fn branch_matches(version : Version, branch : RangeBranch) -> Bool {
+  match branch {
+    AndSet(comparators) => {
+      for comp in comparators {
+        if !comparator_matches(version, comp) {
+          return false
+        }
+      }
+      true
+    }
+    Hyphen(low, high, high_specified) => {
+      if version.compare(low) < 0 {
+        return false
+      }
+      if high_specified == 0 {
+        return true
+      }
+      if high_specified == 3 {
+        return version.compare(high) <= 0
+      }
+      version.compare(partial_upper_bound(high, high_specified)) < 0
+    }
   }
-  let (low, _) = match parse_partial_operand(parts[0].trim().to_owned()) {
-    Err(e) => return Err("invalid hyphen range '\{original}': \{e}")
-    Ok(pair) => pair
+}
+
+///|
+/// Parse a range expression into a reusable `Range`. Accepts
+/// everything `Version::satisfies` accepts and validates the
+/// whole expression up front: any malformed comparator or
+/// branch makes the whole parse fail with `Err(reason)`.
+pub fn Range::parse(input : String) -> Result[Range, String] {
+  let branches : Array[RangeBranch] = []
+  for view in input.split("||").to_array() {
+    match parse_range_branch(view.to_owned()) {
+      Err(e) => return Err(e)
+      Ok(branch) => branches.push(branch)
+    }
   }
-  let (high, high_specified) = match
-    parse_partial_operand(parts[1].trim().to_owned()) {
-    Err(e) => return Err("invalid hyphen range '\{original}': \{e}")
-    Ok(pair) => pair
+  Ok({ branches, })
+}
+
+///|
+/// Test a version against this compiled range: it matches when
+/// at least one `||` branch matches.
+pub fn Range::matches(self : Range, version : Version) -> Bool {
+  for branch in self.branches {
+    if branch_matches(version, branch) {
+      return true
+    }
   }
-  if self.compare(low) < 0 {
-    return Ok(false)
-  }
-  if high_specified == 0 {
-    return Ok(true)
-  }
-  if high_specified == 3 {
-    return Ok(self.compare(high) <= 0)
-  }
-  Ok(self.compare(partial_upper_bound(high, high_specified)) < 0)
+  false
 }
 
 ///|
@@ -284,61 +403,6 @@ fn is_bare_operator(token : String) -> Bool {
 }
 
 ///|
-/// Check one `||`-free branch of a range expression: a hyphen
-/// range or a whitespace-separated AND set of comparators.
-fn Version::satisfies_branch(
-  self : Version,
-  branch : String,
-) -> Result[Bool, String] {
-  let trimmed = branch.trim().to_owned()
-  if trimmed.is_empty() || trimmed == "*" || trimmed == "x" || trimmed == "X" {
-    return Ok(true)
-  }
-  // A hyphen range is the only form whose tokens are not
-  // comparators; the separator is " - " (spaces included), so
-  // hyphens inside prerelease identifiers never trigger it.
-  let hyphen_parts = trimmed.split(" - ").to_array()
-  if hyphen_parts.length() > 1 {
-    let parts : Array[String] = []
-    for p in hyphen_parts {
-      parts.push(p.to_owned())
-    }
-    return self.satisfies_hyphen(parts, trimmed)
-  }
-  // Otherwise the branch is a whitespace-separated AND set of
-  // comparators (a single comparator is a one-element set).
-  let tokens = split_whitespace(trimmed)
-  let mut i = 0
-  while i < tokens.length() {
-    let token = tokens[i]
-    i = i + 1
-    if token == "*" || token == "x" || token == "X" {
-      continue
-    }
-    // Re-attach an operand that whitespace split off its
-    // operator (`>= 1.0.0`, `^ 1.2.3`, tabs included).
-    let effective = if is_bare_operator(token) {
-      if i >= tokens.length() {
-        return Err(
-          "invalid range '\{trimmed}': operator '\{token}' needs a version",
-        )
-      }
-      let merged = token + tokens[i]
-      i = i + 1
-      merged
-    } else {
-      token
-    }
-    match self.satisfies_single(effective) {
-      Err(e) => return Err(e)
-      Ok(false) => return Ok(false)
-      Ok(true) => ()
-    }
-  }
-  Ok(true)
-}
-
-///|
 /// Check whether this version satisfies a range expression.
 ///
 /// Supported forms (semantics follow npm semver):
@@ -369,13 +433,10 @@ pub fn Version::satisfies(
   self : Version,
   range : String,
 ) -> Result[Bool, String] {
-  let branches = range.split("||").to_array()
-  let mut matched = false
-  for view in branches {
-    match self.satisfies_branch(view.to_owned()) {
-      Err(e) => return Err(e)
-      Ok(hit) => if hit { matched = true }
-    }
+  // Implemented on top of the compiled `Range`: the expression
+  // is parsed (and fully validated) once, then matched.
+  match Range::parse(range) {
+    Ok(compiled) => Ok(compiled.matches(self))
+    Err(e) => Err(e)
   }
-  Ok(matched)
 }
