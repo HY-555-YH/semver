@@ -29,3 +29,6 @@ jobs:
 
       - name: Run tests
         run: moon test
+
+      - name: Run the demo
+        run: moon run cmd/main

@@ -25,11 +25,46 @@ fn main {
   println("\{b.to_string()} is_prerelease = \{b.is_prerelease()}")
   println("")
   let v = show_parse("1.4.2")
-  let ranges = ["^1.2.3", "~1.4.0", ">=2.0.0", "1.4.2", "*"]
+  let ranges = [
+    "^1.2.3", "~1.4.0", ">=2.0.0", "1.4.2", "*", ">=1.0.0 <2.0.0", "^1.0.0 || ^2.0.0",
+    "^2.0.0 || ^3.0.0",
+  ]
   for r in ranges {
     match v.satisfies(r) {
       Ok(ok) => println("\{v.to_string()} satisfies '\{r}' = \{ok}")
       Err(e) => println("range '\{r}' -> error: \{e}")
     }
+  }
+  println("")
+  println("== sorting via the Compare trait ==")
+  let versions = [
+    @semver.Version::new(2, 0, 0),
+    @semver.Version::new(1, 0, 0, prerelease=["rc", "1"]),
+    @semver.Version::new(0, 9, 9),
+    @semver.Version::new(1, 0, 0),
+    @semver.Version::new(1, 0, 0, prerelease=["alpha"]),
+  ]
+  versions.sort()
+  let sb = StringBuilder()
+  for i = 0; i < versions.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_string(", ")
+    }
+    sb.write_string(versions[i].to_string())
+  }
+  println("sorted: \{sb.to_string()}")
+  println("")
+  println("== compiled Range, matched against several versions ==")
+  match @semver.Range::parse("^1.2.3 || ~2.0.0") {
+    Ok(range) => {
+      println("range '^1.2.3 || ~2.0.0' compiled once")
+      for text in ["1.5.0", "2.0.7", "2.1.0", "3.0.0"] {
+        match @semver.Version::parse(text) {
+          Ok(x) => println("  \{text} matches = \{range.matches(x)}")
+          Err(_) => ()
+        }
+      }
+    }
+    Err(e) => println("range compile error: \{e}")
   }
 }
