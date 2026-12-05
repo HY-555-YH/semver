@@ -12,8 +12,8 @@ moonbit-semver/
 ├── moon.pkg               # 根包（库本体）
 ├── semver.mbt             # Version 类型、parse、to_string、is_prerelease
 ├── compare.mbt            # SemVer §11 优先级比较、equals / identical / lt/le/gt/ge
-├── range.mbt              # satisfies：exact / > >= < <= / ^ / ~ / 通配符
-├── semver_wbtest.mbt      # 白盒测试，12 个 test
+├── range.mbt              # satisfies：exact / > >= < <= / ^ / ~ / 通配符 / AND 集合 / 连字符范围 / 部分版本
+├── semver_wbtest.mbt      # 白盒测试，18 个 test
 ├── pkg.generated.mbti     # moon info 生成的公开接口（已提交）
 ├── cmd/main/
 │   ├── moon.pkg           # pkgtype(kind: "executable")，import "hy-555-yh/semver"
@@ -36,7 +36,7 @@ moon check
 # Finished. moon: ran 6 tasks, now up to date
 
 moon test
-# Total tests: 12, passed: 12, failed: 0.
+# Total tests: 18, passed: 18, failed: 0.
 
 moon run cmd/main
 # == hy-555-yh/semver demo ==
@@ -59,7 +59,13 @@ moon fmt   # 已执行，格式化后 check/test/run 再次全部通过
 
 测试覆盖：有效/无效解析（18 个非法样本）、SemVer 官方示例优先级链
 （1.0.0-alpha < … < 1.0.0-rc.1 < 1.0.0）、core 数字比较、build 元数据
-忽略规则、to_string 往返（10 个样本）、exact/比较符/^/~ 范围、畸形范围报错。
+忽略规则、to_string 往返（10 个样本）、exact/比较符/^/~ 范围、畸形范围报错、
+AND 组合集（`>=1.0.0 <2.0.0` 等）、连字符范围（含预发布端点与部分版本
+端点）、部分/通配操作数（`1`、`1.2`、`1.x`、`1.2.*` 及 `^1.2`、`~1` 等）。
+
+后续扩展（2026-12-05）：范围表达式补齐 AND 集合与连字符范围、部分/通配
+操作数（含 `^`/`~` 带部分版本）；新增 GitHub Actions CI
+（fmt --check / check / test）与 CHANGELOG.md（0.1.0）；本地提交数增至 11 个。
 
 README 中的代码示例单独建了临时可执行包实测，输出
 `-1 / true / 2.0.0-rc.1+build.5 / true`，与注释一致，测后已删除临时包。
@@ -91,8 +97,9 @@ README 中的代码示例单独建了临时可执行包实测，输出
 
 - 错误处理用 `Result[Version, String]`（不用异常/suberror），原因字符串
   可直接展示、测试友好。
-- 范围只支持单比较符；不支持 AND 集合、`||`、连字符范围、部分版本
-  操作数（如 `^1.2`），且不做 npm 的预发布门控——均已写进 README。
+- 范围已支持单比较符、AND 集合、连字符范围与部分版本操作数
+  （含 `^1.2`、`~1`）；仍不支持 `||` 并集，且不做 npm 的预发布
+  门控——均已写进 README。
 
 ## 待办
 
