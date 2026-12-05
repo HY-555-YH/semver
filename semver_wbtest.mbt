@@ -1,0 +1,202 @@
+///|
+/// Helper: parse or fail the test with a readable message.
+fn must_parse(text : String) -> Version raise {
+  match Version::parse(text) {
+    Ok(v) => v
+    Err(e) => fail("expected '\{text}' to parse, got error: \{e}")
+  }
+}
+
+///|
+fn assert_invalid(text : String) -> Unit raise {
+  match Version::parse(text) {
+    Ok(v) =>
+      fail(
+        "expected '\{text}' to be invalid, but it parsed as \{v.to_string()}",
+      )
+    Err(_) => ()
+  }
+}
+
+///|
+fn assert_satisfies(
+  version : String,
+  range : String,
+  expected : Bool,
+) -> Unit raise {
+  let v = must_parse(version)
+  match v.satisfies(range) {
+    Ok(got) => assert_eq(got, expected)
+    Err(e) => fail("range '\{range}' unexpectedly errored: \{e}")
+  }
+}
+
+///|
+test "parse simple versions" {
+  let v = must_parse("1.2.3")
+  assert_eq(v.major, 1)
+  assert_eq(v.minor, 2)
+  assert_eq(v.patch, 3)
+  assert_eq(v.prerelease.length(), 0)
+  assert_eq(v.build, "")
+  assert_eq(v.is_prerelease(), false)
+  let zero = must_parse("0.0.0")
+  assert_eq(zero.major, 0)
+  let big = must_parse("10.20.30")
+  assert_eq(big.major, 10)
+  assert_eq(big.minor, 20)
+  assert_eq(big.patch, 30)
+}
+
+///|
+test "parse prerelease and build" {
+  let v = must_parse("1.0.0-alpha.1")
+  assert_eq(v.prerelease.length(), 2)
+  assert_eq(v.prerelease[0], "alpha")
+  assert_eq(v.prerelease[1], "1")
+  assert_eq(v.is_prerelease(), true)
+  let b = must_parse("1.0.0+build.5")
+  assert_eq(b.build, "build.5")
+  assert_eq(b.prerelease.length(), 0)
+  let both = must_parse("2.0.0-rc.1+build.5")
+  assert_eq(both.prerelease[0], "rc")
+  assert_eq(both.build, "build.5")
+  // Hyphens inside identifiers are legal.
+  let h = must_parse("1.0.0-x-y-z.-")
+  assert_eq(h.prerelease[0], "x-y-z")
+  // Build identifiers may contain leading zeros.
+  let lb = must_parse("1.0.0+001")
+  assert_eq(lb.build, "001")
+}
+
+///|
+test "parse rejects invalid versions" {
+  assert_invalid("")
+  assert_invalid("1")
+  assert_invalid("1.2")
+  assert_invalid("1.2.3.4")
+  assert_invalid("v1.2.3")
+  assert_invalid("1.2.x")
+  assert_invalid("-1.2.3")
+  assert_invalid("01.2.3")
+  assert_invalid("1.02.3")
+  assert_invalid("1.2.03")
+  assert_invalid("1.2.3-")
+  assert_invalid("1.2.3+")
+  assert_invalid("1.2.3-alpha..1")
+  assert_invalid("1.2.3-01")
+  assert_invalid("1.2.3-alpha_beta")
+  assert_invalid("1.2.3+meta..x")
+  assert_invalid("1.2.3 ")
+  assert_invalid(" 1.2.3")
+  assert_invalid("a.b.c")
+}
+
+///|
+test "to_string round-trips" {
+  let samples = [
+    "0.0.0", "1.2.3", "10.20.30", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-0.3.7",
+    "1.0.0-x-y-z.-", "1.0.0+build.1", "1.0.0-alpha+001", "2.0.0-rc.1+build.5",
+  ]
+  for s in samples {
+    assert_eq(must_parse(s).to_string(), s)
+  }
+}
+
+///|
+test "precedence chain from the SemVer spec" {
+  // The example chain from https://semver.org §11.
+  let chain = [
+    "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+    "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+  ]
+  for i = 0; i < chain.length() - 1; i = i + 1 {
+    let lo = must_parse(chain[i])
+    let hi = must_parse(chain[i + 1])
+    assert_eq(lo.compare(hi), -1)
+    assert_eq(hi.compare(lo), 1)
+    assert_eq(lo.compare(lo), 0)
+    assert_eq(lo.lt(hi), true)
+    assert_eq(hi.gt(lo), true)
+    assert_eq(lo.le(lo), true)
+    assert_eq(lo.ge(lo), true)
+  }
+}
+
+///|
+test "compare core fields numerically" {
+  assert_eq(must_parse("2.0.0").compare(must_parse("1.999.999")), 1)
+  assert_eq(must_parse("1.10.0").compare(must_parse("1.9.0")), 1)
+  assert_eq(must_parse("1.0.10").compare(must_parse("1.0.9")), 1)
+  assert_eq(must_parse("1.0.0").compare(must_parse("1.0.0")), 0)
+}
+
+///|
+test "build metadata is ignored for precedence and equality" {
+  let a = must_parse("1.0.0+aaa")
+  let b = must_parse("1.0.0+bbb")
+  assert_eq(a.compare(b), 0)
+  assert_eq(a.equals(b), true)
+  assert_eq(a.identical(b), false)
+  assert_eq(a.identical(must_parse("1.0.0+aaa")), true)
+  assert_eq(must_parse("1.0.0").equals(must_parse("1.0.0+build")), true)
+}
+
+///|
+test "range exact and comparison operators" {
+  assert_satisfies("1.2.3", "1.2.3", true)
+  assert_satisfies("1.2.4", "1.2.3", false)
+  assert_satisfies("1.2.3", "=1.2.3", true)
+  assert_satisfies("1.2.3", ">1.2.2", true)
+  assert_satisfies("1.2.3", ">1.2.3", false)
+  assert_satisfies("1.2.3", ">=1.2.3", true)
+  assert_satisfies("1.2.3", "<1.2.4", true)
+  assert_satisfies("1.2.3", "<=1.2.3", true)
+  assert_satisfies("1.2.3", "<=1.2.2", false)
+  assert_satisfies("1.2.3", "*", true)
+  assert_satisfies("1.2.3", "", true)
+  // Prereleases participate through plain precedence comparison.
+  assert_satisfies("1.0.0-alpha", "<1.0.0", true)
+  assert_satisfies("1.0.0-alpha", ">=1.0.0", false)
+}
+
+///|
+test "range caret" {
+  assert_satisfies("1.2.3", "^1.2.3", true)
+  assert_satisfies("1.9.9", "^1.2.3", true)
+  assert_satisfies("2.0.0", "^1.2.3", false)
+  assert_satisfies("1.2.2", "^1.2.3", false)
+  assert_satisfies("0.2.9", "^0.2.3", true)
+  assert_satisfies("0.3.0", "^0.2.3", false)
+  assert_satisfies("0.0.3", "^0.0.3", true)
+  assert_satisfies("0.0.4", "^0.0.3", false)
+}
+
+///|
+test "range tilde" {
+  assert_satisfies("1.2.3", "~1.2.3", true)
+  assert_satisfies("1.2.9", "~1.2.3", true)
+  assert_satisfies("1.3.0", "~1.2.3", false)
+  assert_satisfies("1.2.2", "~1.2.3", false)
+  assert_satisfies("2.0.0", "~1.2.3", false)
+}
+
+///|
+test "range rejects malformed ranges" {
+  let v = must_parse("1.2.3")
+  match v.satisfies("^banana") {
+    Ok(_) => fail("expected malformed range to error")
+    Err(_) => ()
+  }
+  match v.satisfies(">=1.2") {
+    Ok(_) => fail("expected partial range operand to error")
+    Err(_) => ()
+  }
+}
+
+///|
+test "Version::new builds a version directly" {
+  let v = Version::new(1, 0, 0, prerelease=["alpha"], build="b1")
+  assert_eq(v.to_string(), "1.0.0-alpha+b1")
+  assert_eq(v.equals(must_parse("1.0.0-alpha+other")), true)
+}

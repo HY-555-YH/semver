@@ -1,0 +1,35 @@
+///|
+fn show_parse(text : String) -> @semver.Version {
+  match @semver.Version::parse(text) {
+    Ok(v) => {
+      println("parse \{text} -> \{v.to_string()}")
+      v
+    }
+    Err(e) => {
+      println("parse \{text} -> error: \{e}")
+      @semver.Version::new(0, 0, 0)
+    }
+  }
+}
+
+///|
+fn main {
+  println("== yang/semver demo ==")
+  let a = show_parse("1.2.3")
+  let b = show_parse("1.3.0-alpha.1")
+  let c = show_parse("2.0.0-rc.1+build.5")
+  let _ = show_parse("01.2.3")
+  println("")
+  println("compare \{a.to_string()} vs \{b.to_string()} = \{a.compare(b)}")
+  println("compare \{b.to_string()} vs \{c.to_string()} = \{b.compare(c)}")
+  println("\{b.to_string()} is_prerelease = \{b.is_prerelease()}")
+  println("")
+  let v = show_parse("1.4.2")
+  let ranges = ["^1.2.3", "~1.4.0", ">=2.0.0", "1.4.2", "*"]
+  for r in ranges {
+    match v.satisfies(r) {
+      Ok(ok) => println("\{v.to_string()} satisfies '\{r}' = \{ok}")
+      Err(e) => println("range '\{r}' -> error: \{e}")
+    }
+  }
+}

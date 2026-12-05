@@ -1,0 +1,41 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "yang/semver"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) enum RangeOp {
+  Exact
+  Greater
+  GreaterEq
+  Less
+  LessEq
+  Caret
+  Tilde
+}
+
+pub(all) struct Version {
+  major : Int32
+  minor : Int32
+  patch : Int32
+  prerelease : Array[String]
+  build : String
+}
+pub fn Version::compare(Self, Self) -> Int32
+pub fn Version::equals(Self, Self) -> Bool
+pub fn Version::ge(Self, Self) -> Bool
+pub fn Version::gt(Self, Self) -> Bool
+pub fn Version::identical(Self, Self) -> Bool
+pub fn Version::is_prerelease(Self) -> Bool
+pub fn Version::le(Self, Self) -> Bool
+pub fn Version::lt(Self, Self) -> Bool
+pub fn Version::new(Int32, Int32, Int32, prerelease? : Array[String], build? : String) -> Self
+pub fn Version::parse(String) -> Result[Self, String]
+pub fn Version::satisfies(Self, String) -> Result[Bool, String]
+pub fn Version::to_string(Self) -> String
+
+// Type aliases
+
+// Traits
