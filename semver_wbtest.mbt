@@ -32,6 +32,20 @@ fn assert_satisfies(
 }
 
 ///|
+/// Same, with npm's prerelease gating turned off.
+fn assert_satisfies_pre(
+  version : String,
+  range : String,
+  expected : Bool,
+) -> Unit raise {
+  let v = must_parse(version)
+  match v.satisfies(range, include_prerelease=true) {
+    Ok(got) => assert_eq(got, expected)
+    Err(e) => fail("range '\{range}' unexpectedly errored: \{e}")
+  }
+}
+
+///|
 test "parse simple versions" {
   let v = must_parse("1.2.3")
   assert_eq(v.major, 1)
@@ -155,8 +169,12 @@ test "range exact and comparison operators" {
   assert_satisfies("1.2.3", "<=1.2.2", false)
   assert_satisfies("1.2.3", "*", true)
   assert_satisfies("1.2.3", "", true)
-  // Prereleases participate through plain precedence comparison.
-  assert_satisfies("1.0.0-alpha", "<1.0.0", true)
+  // Prerelease gating (npm default): `<1.0.0` names no
+  // prerelease, so a prerelease version is gated out even
+  // though it precedes 1.0.0; `include_prerelease=true`
+  // restores the plain precedence result.
+  assert_satisfies("1.0.0-alpha", "<1.0.0", false)
+  assert_satisfies_pre("1.0.0-alpha", "<1.0.0", true)
   assert_satisfies("1.0.0-alpha", ">=1.0.0", false)
 }
 
@@ -514,10 +532,13 @@ test "range prerelease sentinel on exclusive upper bounds (regression)" {
   assert_satisfies("1.3.0-alpha.1", "<=1.2", false)
   assert_satisfies("1.2.0-alpha.1", "<1.2", false)
   assert_satisfies("2.4.0-alpha.1", "1.2.3 - 2.3", false)
-  // In-window prereleases still match: there is no gating,
-  // only the bound itself carries the sentinel.
-  assert_satisfies("1.5.0-alpha.1", "^1.2.3", true)
-  assert_satisfies("1.2.9-alpha", "~1.2.3", true)
+  // In-window prereleases pass the bounds, but by default
+  // prerelease gating still stops them (the range names no
+  // prerelease); with the gate off they match.
+  assert_satisfies("1.5.0-alpha.1", "^1.2.3", false)
+  assert_satisfies_pre("1.5.0-alpha.1", "^1.2.3", true)
+  assert_satisfies("1.2.9-alpha", "~1.2.3", false)
+  assert_satisfies_pre("1.2.9-alpha", "~1.2.3", true)
   // The `>1.2` desugar is `>=1.3.0` with NO sentinel in npm:
   // a prerelease of 1.3.0 still does not satisfy it, and the
   // release itself does.
@@ -531,12 +552,26 @@ test "range hyphen wildcard low end (regression)" {
   // imposes no lower bound, not even `>=0.0.0`. Earlier code
   // dropped the low end's `specified` count and always applied
   // the `>=0.0.0` check, wrongly rejecting `0.0.0-alpha`.
-  assert_satisfies("0.0.0-alpha", "* - 2.0.0", true)
+  // The bounds themselves impose no lower bound; a
+  // prerelease version is still subject to gating (the branch
+  // names no prerelease), so `0.0.0-alpha` matches only with
+  // the gate off — exactly npm's behaviour.
+  assert_satisfies("0.0.0-alpha", "* - 2.0.0", false)
+  assert_satisfies_pre("0.0.0-alpha", "* - 2.0.0", true)
   assert_satisfies("0.0.0", "* - 2.0.0", true)
   assert_satisfies("2.0.0", "* - 2.0.0", true)
   assert_satisfies("2.0.1", "* - 2.0.0", false)
-  assert_satisfies("0.0.0-alpha", "* - *", true)
+  assert_satisfies("0.0.0-alpha", "* - *", false)
+  assert_satisfies_pre("0.0.0-alpha", "* - *", true)
   assert_satisfies("9.9.9", "* - *", true)
+  // Partial ends on either side (added on the re-review's
+  // suggestion).
+  assert_satisfies("2.3.9", "* - 2.3", true)
+  assert_satisfies("2.4.0", "* - 2.3", false)
+  assert_satisfies_pre("0.0.0-alpha", "* - 2.3", true)
+  assert_satisfies("1.2.0", "1.2 - *", true)
+  assert_satisfies("9.9.9", "1.2 - *", true)
+  assert_satisfies("1.1.9", "1.2 - *", false)
   // A partial (non-wildcard) low end still bounds from below.
   assert_satisfies("1.1.9", "1.2 - 2", false)
   assert_satisfies("1.2.0", "1.2 - 2", true)
@@ -552,6 +587,9 @@ test "range hyphen separator whitespace" {
   assert_satisfies("2.3.5", "1.2.3\t-\t2.3.4", false)
   assert_satisfies("2.0.0", "1.2.3  -  2.3.4", true)
   assert_range_invalid("1.2.3\t-\tbanana")
+  // A hyphen at either end is a malformed hyphen range.
+  assert_range_invalid("- 1.0.0 2.0.0")
+  assert_range_invalid("1.0.0 2.0.0 -")
 }
 
 ///|
@@ -568,4 +606,46 @@ test "range empty union branch is a wildcard (npm parity)" {
   assert_satisfies("9.9.9", " >=2.0.0 || ", true)
   // A branch that is present but malformed still errors.
   assert_range_invalid("1.2.3 || banana")
+}
+
+///|
+test "range prerelease gating" {
+  // npm's rule: a prerelease version matches a branch only
+  // when some comparator in the branch names a prerelease of
+  // the same core version.
+  assert_satisfies("1.2.3-alpha", "1.2.3-alpha", true)
+  assert_satisfies("1.2.3-beta", ">=1.2.3-alpha", true)
+  assert_satisfies("1.2.4-alpha", ">=1.2.3-alpha", false)
+  assert_satisfies_pre("1.2.4-alpha", ">=1.2.3-alpha", true)
+  assert_satisfies("1.0.0-alpha", "*", false)
+  assert_satisfies_pre("1.0.0-alpha", "*", true)
+  assert_satisfies("1.5.0-alpha", "^1.2.3", false)
+  assert_satisfies_pre("1.5.0-alpha", "^1.2.3", true)
+  // Gating is per `||` branch: the second branch names
+  // 2.0.0-alpha, so 2.0.0-alpha passes through it.
+  assert_satisfies("2.0.0-alpha", "^1.2.3 || ^2.0.0-alpha", true)
+  assert_satisfies("2.0.0-alpha", "^1.2.3 || ^2.0.0", false)
+  // Hyphen endpoints count as comparators for gating.
+  assert_satisfies("1.2.3-beta", "1.2.3-alpha - 1.2.5", true)
+  assert_satisfies("1.2.4-alpha", "1.2.3-alpha - 1.2.5", false)
+  assert_satisfies_pre("1.2.4-alpha", "1.2.3-alpha - 1.2.5", true)
+  // Release versions are never gated.
+  assert_satisfies("1.2.4", ">=1.2.3-alpha", true)
+}
+
+///|
+test "range v-prefixed operands" {
+  // npm ranges tolerate a leading `v` on operands;
+  // `Version::parse` stays strict (asserted in "parse rejects
+  // invalid versions").
+  assert_satisfies("1.2.3", "v1.2.3", true)
+  assert_satisfies("1.5.0", "^v1.2.3", true)
+  assert_satisfies("2.0.0", "^v1.2.3", false)
+  assert_satisfies("1.5.0", ">=v1.0.0 <v2.0.0", true)
+  assert_satisfies("1.2.5", "v1.2.x", true)
+  assert_satisfies("1.7.0", "v1.2.3 - v2.3.4", true)
+  assert_satisfies("2.3.5", "v1.2.3 - v2.3.4", false)
+  assert_satisfies("1.2.3", "=V1.2.3", true)
+  assert_range_invalid("v")
+  assert_range_invalid(">=v")
 }

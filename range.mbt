@@ -76,23 +76,32 @@ fn is_wildcard_part(part : String) -> Bool {
 /// leading numeric components actually specified (0 to 3). A
 /// numeric component after a wildcard is an error.
 fn parse_partial_operand(text : String) -> Result[(Version, Int32), String] {
+  // Range operands (unlike `Version::parse`, which stays
+  // strict) tolerate one leading `v` / `V`, as npm ranges do
+  // (`^v1.2.3`, `v1.2 - v2.0.0`): strip it before anything else.
+  let body = if text.length() > 1 &&
+    (text.has_prefix("v") || text.has_prefix("V")) {
+    text[1:].to_owned()
+  } else {
+    text
+  }
   // Anything carrying prerelease or build metadata must be a
   // full, strictly valid version.
   let mut has_meta = false
-  for c in text {
+  for c in body {
     if c == '-' || c == '+' {
       has_meta = true
     }
   }
   if has_meta {
-    return match Version::parse(text) {
+    return match Version::parse(body) {
       Ok(v) => Ok((v, 3))
       Err(e) => Err(e)
     }
   }
-  let views = text.split(".").to_array()
+  let views = body.split(".").to_array()
   if views.length() > 3 {
-    return Err("too many components in version '\{text}'")
+    return Err("too many components in version '\{body}'")
   }
   let names = ["major", "minor", "patch"]
   let numbers : Array[Int32] = [0, 0, 0]
@@ -104,10 +113,10 @@ fn parse_partial_operand(text : String) -> Result[(Version, Int32), String] {
       seen_wildcard = true
     } else {
       if seen_wildcard {
-        return Err("numeric component after wildcard in version '\{text}'")
+        return Err("numeric component after wildcard in version '\{body}'")
       }
       if part.is_empty() {
-        return Err("empty component in version '\{text}'")
+        return Err("empty component in version '\{body}'")
       }
       match parse_number(part, names[i]) {
         Err(e) => return Err(e)
@@ -254,7 +263,7 @@ fn parse_range_branch(branch : String) -> Result[RangeBranch, String] {
     }
   }
   if hyphen_at >= 0 {
-    if tokens.length() != 3 {
+    if tokens.length() != 3 || hyphen_at != 1 {
       return Err(
         "invalid hyphen range '\{trimmed}': expected exactly two versions",
       )
@@ -347,35 +356,86 @@ fn comparator_matches(version : Version, comp : RangeComparator) -> Bool {
 }
 
 ///|
-/// Test a version against one compiled branch.
-fn branch_matches(version : Version, branch : RangeBranch) -> Bool {
+/// The core versions (`major.minor.patch` tuples) of a branch's
+/// operands that carry a prerelease. npm's prerelease gating
+/// consults exactly these: a prerelease version may match a
+/// branch only when the branch itself names a prerelease of
+/// the same core version (e.g. `>=1.2.3-alpha` admits
+/// `1.2.3-beta` but not `1.2.4-alpha`).
+fn branch_prerelease_tuples(
+  branch : RangeBranch,
+) -> Array[(Int32, Int32, Int32)] {
+  let out : Array[(Int32, Int32, Int32)] = []
   match branch {
-    AndSet(comparators) => {
+    AndSet(comparators) =>
       for comp in comparators {
-        if !comparator_matches(version, comp) {
-          return false
+        if comp.base.is_prerelease() {
+          out.push((comp.base.major, comp.base.minor, comp.base.patch))
         }
       }
-      true
+    Hyphen(low, _, high, _) => {
+      if low.is_prerelease() {
+        out.push((low.major, low.minor, low.patch))
+      }
+      if high.is_prerelease() {
+        out.push((high.major, high.minor, high.patch))
+      }
     }
-    Hyphen(low, low_specified, high, high_specified) => {
+  }
+  out
+}
+
+///|
+/// Test a version against one compiled branch. When
+/// `include_prerelease` is false (the npm default), prerelease
+/// gating applies on top of the plain comparisons: a version
+/// with a prerelease matches the branch only when the branch
+/// names a prerelease of the same core version (see
+/// `branch_prerelease_tuples`). Release versions, and
+/// `include_prerelease=true`, skip the gate entirely.
+fn branch_matches(
+  version : Version,
+  branch : RangeBranch,
+  include_prerelease : Bool,
+) -> Bool {
+  let raw = match branch {
+    AndSet(comparators) => {
+      let mut ok = true
+      for comp in comparators {
+        if !comparator_matches(version, comp) {
+          ok = false
+          break
+        }
+      }
+      ok
+    }
+    Hyphen(low, low_specified, high, high_specified) =>
       // A wildcard low end (`* - 2.0.0`) imposes no lower bound
       // at all: npm desugars it away, leaving just `<=2.0.0`.
       if low_specified > 0 && version.compare(low) < 0 {
-        return false
+        false
+      } else if high_specified == 0 {
+        true
+      } else if high_specified == 3 {
+        version.compare(high) <= 0
+      } else {
+        version.compare(
+          exclusive_upper(partial_upper_bound(high, high_specified)),
+        ) <
+        0
       }
-      if high_specified == 0 {
-        return true
-      }
-      if high_specified == 3 {
-        return version.compare(high) <= 0
-      }
-      version.compare(
-        exclusive_upper(partial_upper_bound(high, high_specified)),
-      ) <
-      0
+  }
+  if !raw || include_prerelease || !version.is_prerelease() {
+    return raw
+  }
+  for (major, minor, patch) in branch_prerelease_tuples(branch) {
+    if major == version.major &&
+      minor == version.minor &&
+      patch == version.patch {
+      return true
     }
   }
+  false
 }
 
 ///|
@@ -396,10 +456,16 @@ pub fn Range::parse(input : String) -> Result[Range, String] {
 
 ///|
 /// Test a version against this compiled range: it matches when
-/// at least one `||` branch matches.
-pub fn Range::matches(self : Range, version : Version) -> Bool {
+/// at least one `||` branch matches. `include_prerelease`
+/// (default false) turns off npm's prerelease gating; see
+/// `Version::satisfies` for the rule.
+pub fn Range::matches(
+  self : Range,
+  version : Version,
+  include_prerelease~ : Bool = false,
+) -> Bool {
   for branch in self.branches {
-    if branch_matches(version, branch) {
+    if branch_matches(version, branch, include_prerelease) {
       return true
     }
   }
@@ -457,6 +523,9 @@ fn is_bare_operator(token : String) -> Bool {
 /// - partial and wildcard operands: `1`, `1.2`, `1.x`, `1.2.*`
 ///   (`1.2` := `>=1.2.0 <1.3.0`, `1` := `>=1.0.0 <2.0.0`), also
 ///   after `^` / `~` and the inequality operators;
+/// - a leading `v` on any version operand (`v1.2.3`, `^v1.2.3`,
+///   `v1.2 - v2.0.0`), as npm ranges tolerate — `Version::parse`
+///   itself stays strict;
 /// - the wildcard `*` / `x` / empty string, which matches anything;
 /// - a whitespace-separated AND set of comparators, e.g.
 ///   `>=1.0.0 <2.0.0` — every comparator must hold;
@@ -468,22 +537,26 @@ fn is_bare_operator(token : String) -> Bool {
 ///   the whole expression an error, even when another branch
 ///   would have matched.
 ///
-/// Simplification compared with full npm semver (documented in
-/// the README): no special prerelease gating — precedence
-/// comparison is applied uniformly. Desugared exclusive upper
-/// bounds do use npm's `-0` form (`^1.2.3` := `>=1.2.3
-/// <2.0.0-0`), so a prerelease of the bound version itself
-/// never slips under the bound.
+/// Prerelease handling follows npm: desugared exclusive upper
+/// bounds use the `-0` form (`^1.2.3` := `>=1.2.3 <2.0.0-0`),
+/// so a prerelease of the bound version itself never slips
+/// under the bound; and unless `include_prerelease` is set, a
+/// version with a prerelease matches a `||` branch only when
+/// that branch names a prerelease of the same core version
+/// (npm's prerelease gating). With `include_prerelease=true`
+/// the gate is off and precedence comparison applies
+/// uniformly.
 ///
 /// Returns `Err(reason)` when the range itself is malformed.
 pub fn Version::satisfies(
   self : Version,
   range : String,
+  include_prerelease~ : Bool = false,
 ) -> Result[Bool, String] {
   // Implemented on top of the compiled `Range`: the expression
   // is parsed (and fully validated) once, then matched.
   match Range::parse(range) {
-    Ok(compiled) => Ok(compiled.matches(self))
+    Ok(compiled) => Ok(compiled.matches(self, include_prerelease~))
     Err(e) => Err(e)
   }
 }

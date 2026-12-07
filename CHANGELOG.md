@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A hyphen range with the hyphen at either end (e.g.
+  `- 1.0.0 2.0.0`) now reports 'expected exactly two versions'
+  instead of a misleading version-parse error.
 - Exclusive upper bounds now use npm's `-0` prerelease sentinel
   (`^1.2.3` := `>=1.2.3 <2.0.0-0`, likewise for tilde ranges,
   partial-version windows and partial hyphen-range ends), so a
@@ -22,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- npm prerelease gating: by default a prerelease version now
+  only matches a `||` branch that names a prerelease of the
+  same core version, exactly like node-semver. The new
+  `include_prerelease~` option on `Version::satisfies` and
+  `Range::matches` turns the gate off, restoring the previous
+  uniform-precedence behaviour. This removes the library's
+  last documented semantic simplification.
+- Range operands now tolerate one leading `v` / `V`
+  (`^v1.2.3`, `v1.2 - v2.0.0`), as npm ranges do;
+  `Version::parse` stays strict.
 - Regression tests pinning the three fixes, plus a test pinning
   that an empty `||` branch matches any version — verified
   node-semver parity (`validRange("1.2.3 ||")` is `"1.2.3||*"`),

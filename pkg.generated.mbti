@@ -9,7 +9,7 @@ package "hy-555-yh/semver"
 pub struct Range {
   branches : Array[RangeBranch]
 }
-pub fn Range::matches(Self, Version) -> Bool
+pub fn Range::matches(Self, Version, include_prerelease? : Bool) -> Bool
 pub fn Range::parse(String) -> Result[Self, String]
 
 type RangeBranch
@@ -31,7 +31,7 @@ pub fn Version::le(Self, Self) -> Bool
 pub fn Version::lt(Self, Self) -> Bool
 pub fn Version::new(Int32, Int32, Int32, prerelease? : Array[String], build? : String) -> Self
 pub fn Version::parse(String) -> Result[Self, String]
-pub fn Version::satisfies(Self, String) -> Result[Bool, String]
+pub fn Version::satisfies(Self, String, include_prerelease? : Bool) -> Result[Bool, String]
 pub fn Version::to_string(Self) -> String
 pub impl Compare for Version
 pub impl Eq for Version
