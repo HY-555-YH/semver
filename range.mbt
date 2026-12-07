@@ -77,10 +77,11 @@ fn is_wildcard_part(part : String) -> Bool {
 /// numeric component after a wildcard is an error.
 fn parse_partial_operand(text : String) -> Result[(Version, Int32), String] {
   // Range operands (unlike `Version::parse`, which stays
-  // strict) tolerate one leading `v` / `V`, as npm ranges do
-  // (`^v1.2.3`, `v1.2 - v2.0.0`): strip it before anything else.
-  let body = if text.length() > 1 &&
-    (text.has_prefix("v") || text.has_prefix("V")) {
+  // strict) tolerate one leading `v`, as npm ranges do
+  // (`^v1.2.3`, `v1.2 - v2.0.0`): strip it before anything
+  // else. npm's lexer is case-sensitive here — an uppercase
+  // `V` is not stripped and makes the operand malformed.
+  let body = if text.length() > 1 && text.has_prefix("v") {
     text[1:].to_owned()
   } else {
     text
@@ -313,7 +314,11 @@ fn parse_range_branch(branch : String) -> Result[RangeBranch, String] {
 
 ///|
 /// Test a version against one compiled comparator.
-fn comparator_matches(version : Version, comp : RangeComparator) -> Bool {
+fn comparator_matches(
+  version : Version,
+  comp : RangeComparator,
+  include_prerelease : Bool,
+) -> Bool {
   let base = comp.base
   let specified = comp.specified
   let cmp = version.compare(base)
@@ -337,21 +342,35 @@ fn comparator_matches(version : Version, comp : RangeComparator) -> Bool {
   // inequality operators (`>1.2` := `>=1.3.0`, `<=1.2` :=
   // `<1.3.0-0`, `<1.2` := `<1.2.0-0`). Exclusive bounds are
   // compared in their `-0` form (see `exclusive_upper`); the
-  // `>=` bound of the `>` desugar keeps the plain version.
+  // `>=` lower bounds keep the plain version in default mode,
+  // but with `include_prerelease` npm writes them in `-0` form
+  // too (`>=1.2` := `>=1.2.0-0`, `>1.2` := `>=1.3.0-0`), so a
+  // prerelease of the bound is not stranded between `<1.2`
+  // and `>=1.2`.
   let upper = partial_upper_bound(base, specified)
+  let lower_cmp = if include_prerelease {
+    version.compare(exclusive_upper(base))
+  } else {
+    cmp
+  }
+  let lower_upper = if include_prerelease {
+    exclusive_upper(upper)
+  } else {
+    upper
+  }
   match comp.op {
-    Exact => cmp >= 0 && version.compare(exclusive_upper(upper)) < 0
-    Greater => version.compare(upper) >= 0
-    GreaterEq => cmp >= 0
+    Exact => lower_cmp >= 0 && version.compare(exclusive_upper(upper)) < 0
+    Greater => version.compare(lower_upper) >= 0
+    GreaterEq => lower_cmp >= 0
     Less => version.compare(exclusive_upper(base)) < 0
     LessEq => version.compare(exclusive_upper(upper)) < 0
     Caret =>
-      cmp >= 0 &&
+      lower_cmp >= 0 &&
       version.compare(
         exclusive_upper(caret_upper_bound_partial(base, specified)),
       ) <
       0
-    Tilde => cmp >= 0 && version.compare(exclusive_upper(upper)) < 0
+    Tilde => lower_cmp >= 0 && version.compare(exclusive_upper(upper)) < 0
   }
 }
 
@@ -402,17 +421,25 @@ fn branch_matches(
     AndSet(comparators) => {
       let mut ok = true
       for comp in comparators {
-        if !comparator_matches(version, comp) {
+        if !comparator_matches(version, comp, include_prerelease) {
           ok = false
           break
         }
       }
       ok
     }
-    Hyphen(low, low_specified, high, high_specified) =>
+    Hyphen(low, low_specified, high, high_specified) => {
       // A wildcard low end (`* - 2.0.0`) imposes no lower bound
       // at all: npm desugars it away, leaving just `<=2.0.0`.
-      if low_specified > 0 && version.compare(low) < 0 {
+      // A partial low end takes the `-0` form under
+      // `include_prerelease`, like the comparators' lower
+      // bounds (see `comparator_matches`).
+      let low_bound = if include_prerelease && low_specified < 3 {
+        exclusive_upper(low)
+      } else {
+        low
+      }
+      if low_specified > 0 && version.compare(low_bound) < 0 {
         false
       } else if high_specified == 0 {
         true
@@ -424,6 +451,7 @@ fn branch_matches(
         ) <
         0
       }
+    }
   }
   if !raw || include_prerelease || !version.is_prerelease() {
     return raw
@@ -544,8 +572,9 @@ fn is_bare_operator(token : String) -> Bool {
 /// version with a prerelease matches a `||` branch only when
 /// that branch names a prerelease of the same core version
 /// (npm's prerelease gating). With `include_prerelease=true`
-/// the gate is off and precedence comparison applies
-/// uniformly.
+/// the gate is off; partial operands' desugared lower bounds
+/// then take the `-0` form as well (`>=1.2` := `>=1.2.0-0`),
+/// exactly as npm's includePrerelease mode writes them.
 ///
 /// Returns `Err(reason)` when the range itself is malformed.
 pub fn Version::satisfies(

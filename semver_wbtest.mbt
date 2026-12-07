@@ -524,14 +524,17 @@ test "range prerelease sentinel on exclusive upper bounds (regression)" {
   // of the bound version precedes the bound itself, so without
   // the sentinel it slips under a plain `<2.0.0`. Found by an
   // independent review (2026-12-07); earlier code used the
-  // plain bound everywhere.
-  assert_satisfies("2.0.0-alpha.1", "^1.2.3", false)
-  assert_satisfies("1.3.0-alpha.1", "~1.2.3", false)
-  assert_satisfies("1.3.0-alpha.1", "1.2.x", false)
-  assert_satisfies("2.0.0-alpha.1", "1.x", false)
-  assert_satisfies("1.3.0-alpha.1", "<=1.2", false)
-  assert_satisfies("1.2.0-alpha.1", "<1.2", false)
-  assert_satisfies("2.4.0-alpha.1", "1.2.3 - 2.3", false)
+  // plain bound everywhere. The bound assertions below run
+  // with gating OFF (assert_satisfies_pre): with gating on,
+  // they would pass even without the sentinel — a masking
+  // flaw caught by the third-round review.
+  assert_satisfies_pre("2.0.0-alpha.1", "^1.2.3", false)
+  assert_satisfies_pre("1.3.0-alpha.1", "~1.2.3", false)
+  assert_satisfies_pre("1.3.0-alpha.1", "1.2.x", false)
+  assert_satisfies_pre("2.0.0-alpha.1", "1.x", false)
+  assert_satisfies_pre("1.3.0-alpha.1", "<=1.2", false)
+  assert_satisfies_pre("1.2.0-alpha.1", "<1.2", false)
+  assert_satisfies_pre("2.4.0-alpha.1", "1.2.3 - 2.3", false)
   // In-window prereleases pass the bounds, but by default
   // prerelease gating still stops them (the range names no
   // prerelease); with the gate off they match.
@@ -539,11 +542,14 @@ test "range prerelease sentinel on exclusive upper bounds (regression)" {
   assert_satisfies_pre("1.5.0-alpha.1", "^1.2.3", true)
   assert_satisfies("1.2.9-alpha", "~1.2.3", false)
   assert_satisfies_pre("1.2.9-alpha", "~1.2.3", true)
-  // The `>1.2` desugar is `>=1.3.0` with NO sentinel in npm:
-  // a prerelease of 1.3.0 still does not satisfy it, and the
-  // release itself does.
+  // The `>1.2` desugar is `>=1.3.0` with NO sentinel in npm's
+  // default mode: a prerelease of 1.3.0 still does not
+  // satisfy it, and the release itself does. Under
+  // includePrerelease npm writes `>=1.3.0-0` instead, and
+  // the prerelease passes.
   assert_satisfies("1.3.0-alpha.1", ">1.2", false)
   assert_satisfies("1.3.0", ">1.2", true)
+  assert_satisfies_pre("1.3.0-alpha.1", ">1.2", true)
 }
 
 ///|
@@ -631,6 +637,12 @@ test "range prerelease gating" {
   assert_satisfies_pre("1.2.4-alpha", "1.2.3-alpha - 1.2.5", true)
   // Release versions are never gated.
   assert_satisfies("1.2.4", ">=1.2.3-alpha", true)
+  // A prerelease named only by the hyphen high end counts too.
+  assert_satisfies("1.2.5-alpha", "1.2.0 - 1.2.5-beta", true)
+  // The compiled Range exposes the same option.
+  let r = must_compile_range("^1.2.3")
+  assert_eq(r.matches(must_parse("1.5.0-alpha")), false)
+  assert_eq(r.matches(must_parse("1.5.0-alpha"), include_prerelease=true), true)
 }
 
 ///|
@@ -645,7 +657,32 @@ test "range v-prefixed operands" {
   assert_satisfies("1.2.5", "v1.2.x", true)
   assert_satisfies("1.7.0", "v1.2.3 - v2.3.4", true)
   assert_satisfies("2.3.5", "v1.2.3 - v2.3.4", false)
-  assert_satisfies("1.2.3", "=V1.2.3", true)
+  // npm strips only a lowercase `v`; an uppercase `V` is not
+  // stripped and makes the operand malformed.
+  assert_range_invalid("=V1.2.3")
+  assert_range_invalid("V1.2.3")
   assert_range_invalid("v")
   assert_range_invalid(">=v")
+}
+
+///|
+test "range include_prerelease lower bounds take -0 form" {
+  // With includePrerelease, npm writes partial operands'
+  // desugared `>=` lower bounds with `-0` too (`>=1.2` :=
+  // `>=1.2.0-0`), so a prerelease of the bound is not
+  // stranded between `<1.2` and `>=1.2`. Default mode keeps
+  // the plain bound (and gating applies anyway).
+  assert_satisfies_pre("1.2.0-alpha", ">=1.2", true)
+  assert_satisfies_pre("1.2.0-alpha", "1.2", true)
+  assert_satisfies_pre("1.2.0-alpha", "1.2.x", true)
+  assert_satisfies_pre("1.2.0-alpha", "^1.2", true)
+  assert_satisfies_pre("1.2.0-alpha", "~1.2", true)
+  assert_satisfies_pre("1.2.0-alpha", "1.2 - 2.3.4", true)
+  assert_satisfies_pre("1.3.0-alpha", ">1.2", true)
+  // Full-version lower bounds never take the sentinel.
+  assert_satisfies_pre("1.2.3-alpha", ">=1.2.3", false)
+  assert_satisfies_pre("1.2.3-alpha", "1.2.3 - 2.0.0", false)
+  // Default mode: below the plain bound (or gated), as before.
+  assert_satisfies("1.2.0-alpha", ">=1.2", false)
+  assert_satisfies("1.2.0-alpha", "1.2 - 2.3.4", false)
 }
