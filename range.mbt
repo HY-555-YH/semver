@@ -38,8 +38,9 @@ fn split_range(range : String) -> (RangeOp, String) {
 
 ///|
 /// Exclusive upper bound for a caret range, following npm semver:
-/// `^1.2.3` := `>=1.2.3 <2.0.0`, `^0.2.3` := `>=0.2.3 <0.3.0`,
-/// `^0.0.3` := `>=0.0.3 <0.0.4`.
+/// `^1.2.3` := `>=1.2.3 <2.0.0-0`, `^0.2.3` := `>=0.2.3 <0.3.0-0`,
+/// `^0.0.3` := `>=0.0.3 <0.0.4-0` (bounds are compared in their
+/// `-0` form; see `exclusive_upper`).
 fn caret_upper_bound(base : Version) -> Version {
   if base.major > 0 {
     Version::new(base.major + 1, 0, 0)
@@ -52,7 +53,8 @@ fn caret_upper_bound(base : Version) -> Version {
 
 ///|
 /// Exclusive upper bound for a tilde range:
-/// `~1.2.3` := `>=1.2.3 <1.3.0`.
+/// `~1.2.3` := `>=1.2.3 <1.3.0-0` (bound compared in its `-0`
+/// form; see `exclusive_upper`).
 fn tilde_upper_bound(base : Version) -> Version {
   Version::new(base.major, base.minor + 1, 0)
 }
@@ -123,6 +125,9 @@ fn parse_partial_operand(text : String) -> Result[(Version, Int32), String] {
 /// Exclusive upper bound of the set a partial version stands for:
 /// `1.2` / `1.2.x` covers everything below `1.3.0`, and `1` / `1.x`
 /// everything below `2.0.0`. Only meaningful for `specified` 1 or 2.
+/// When the bound is used exclusively (`<`), it is compared in its
+/// `-0` form (see `exclusive_upper`); the `>1.2` desugar compares
+/// against the plain bound with `>=`, exactly as npm writes it.
 fn partial_upper_bound(base : Version, specified : Int32) -> Version {
   if specified == 1 {
     Version::new(base.major + 1, 0, 0)
@@ -155,6 +160,19 @@ fn caret_upper_bound_partial(base : Version, specified : Int32) -> Version {
 }
 
 ///|
+/// The npm `-0` form of an exclusive upper bound. node-semver
+/// writes every desugared exclusive bound with a `-0` prerelease
+/// (`^1.2.3` := `>=1.2.3 <2.0.0-0`), because a prerelease of the
+/// bound version precedes the bound itself (`2.0.0-alpha.1` <
+/// `2.0.0`) and would otherwise slip under a plain `<2.0.0`.
+/// Comparisons against an exclusive upper bound must use this
+/// form; bounds compared with `>=` (the `>1.2` desugar,
+/// `>=1.3.0`) keep the plain version, exactly as npm writes them.
+fn exclusive_upper(bound : Version) -> Version {
+  Version::new(bound.major, bound.minor, bound.patch, prerelease=["0"])
+}
+
+///|
 /// One compiled comparator: an operator plus its operand, the
 /// operand already filled out to a full version together with
 /// the number of leading numeric components that were actually
@@ -172,10 +190,12 @@ enum RangeBranch {
   /// Every comparator must hold; an empty set matches anything
   /// (an empty or all-wildcard branch).
   AndSet(Array[RangeComparator])
-  /// A hyphen range `low - high`: `high` is the filled-out high
-  /// endpoint and `high_specified` how much of it was actually
-  /// written (a partial high end covers its whole window).
-  Hyphen(Version, Version, Int32)
+  /// A hyphen range `low - high`: `low` / `high` are the
+  /// filled-out endpoints and `low_specified` / `high_specified`
+  /// how much of each was actually written (a partial end covers
+  /// its whole window; a wildcard low end imposes no lower bound
+  /// at all, as in npm's `* - 2.0.0` := `<=2.0.0`).
+  Hyphen(Version, Int32, Version, Int32)
 }
 
 ///|
@@ -217,32 +237,41 @@ fn parse_range_branch(branch : String) -> Result[RangeBranch, String] {
   if trimmed.is_empty() || trimmed == "*" || trimmed == "x" || trimmed == "X" {
     return Ok(AndSet([]))
   }
-  // A hyphen range is the only form whose tokens are not
-  // comparators; the separator is " - " (spaces included), so
-  // hyphens inside prerelease identifiers never trigger it.
-  let hyphen_views = trimmed.split(" - ").to_array()
-  if hyphen_views.length() > 1 {
-    if hyphen_views.length() != 2 {
+  let tokens = split_whitespace(trimmed)
+  // A hyphen range is the only form containing a bare `-`
+  // token: the separator is a hyphen with whitespace on both
+  // sides (spaces or tabs), so hyphens inside prerelease
+  // identifiers never trigger it.
+  let mut hyphen_at = -1
+  for i = 0; i < tokens.length(); i = i + 1 {
+    if tokens[i] == "-" {
+      if hyphen_at >= 0 {
+        return Err(
+          "invalid hyphen range '\{trimmed}': expected exactly two versions",
+        )
+      }
+      hyphen_at = i
+    }
+  }
+  if hyphen_at >= 0 {
+    if tokens.length() != 3 {
       return Err(
         "invalid hyphen range '\{trimmed}': expected exactly two versions",
       )
     }
-    let (low, _) = match
-      parse_partial_operand(hyphen_views[0].to_owned().trim().to_owned()) {
+    let (low, low_specified) = match parse_partial_operand(tokens[0]) {
       Err(e) => return Err("invalid hyphen range '\{trimmed}': \{e}")
       Ok(pair) => pair
     }
-    let (high, high_specified) = match
-      parse_partial_operand(hyphen_views[1].to_owned().trim().to_owned()) {
+    let (high, high_specified) = match parse_partial_operand(tokens[2]) {
       Err(e) => return Err("invalid hyphen range '\{trimmed}': \{e}")
       Ok(pair) => pair
     }
-    return Ok(Hyphen(low, high, high_specified))
+    return Ok(Hyphen(low, low_specified, high, high_specified))
   }
   // Otherwise the branch is a whitespace-separated AND set of
   // comparators (a single comparator is a one-element set).
   let comparators : Array[RangeComparator] = []
-  let tokens = split_whitespace(trimmed)
   let mut i = 0
   while i < tokens.length() {
     let token = tokens[i]
@@ -286,24 +315,34 @@ fn comparator_matches(version : Version, comp : RangeComparator) -> Bool {
       GreaterEq => cmp >= 0
       Less => cmp < 0
       LessEq => cmp <= 0
-      Caret => cmp >= 0 && version.compare(caret_upper_bound(base)) < 0
-      Tilde => cmp >= 0 && version.compare(tilde_upper_bound(base)) < 0
+      Caret =>
+        cmp >= 0 &&
+        version.compare(exclusive_upper(caret_upper_bound(base))) < 0
+      Tilde =>
+        cmp >= 0 &&
+        version.compare(exclusive_upper(tilde_upper_bound(base))) < 0
     }
   }
   // Partial operand: npm desugars it into a [base, upper) window
   // for exact/tilde, and shifts the comparison point for the
-  // inequality operators (`>1.2` := `>=1.3.0`, `<=1.2` := `<1.3.0`).
+  // inequality operators (`>1.2` := `>=1.3.0`, `<=1.2` :=
+  // `<1.3.0-0`, `<1.2` := `<1.2.0-0`). Exclusive bounds are
+  // compared in their `-0` form (see `exclusive_upper`); the
+  // `>=` bound of the `>` desugar keeps the plain version.
   let upper = partial_upper_bound(base, specified)
   match comp.op {
-    Exact => cmp >= 0 && version.compare(upper) < 0
+    Exact => cmp >= 0 && version.compare(exclusive_upper(upper)) < 0
     Greater => version.compare(upper) >= 0
     GreaterEq => cmp >= 0
-    Less => cmp < 0
-    LessEq => version.compare(upper) < 0
+    Less => version.compare(exclusive_upper(base)) < 0
+    LessEq => version.compare(exclusive_upper(upper)) < 0
     Caret =>
       cmp >= 0 &&
-      version.compare(caret_upper_bound_partial(base, specified)) < 0
-    Tilde => cmp >= 0 && version.compare(upper) < 0
+      version.compare(
+        exclusive_upper(caret_upper_bound_partial(base, specified)),
+      ) <
+      0
+    Tilde => cmp >= 0 && version.compare(exclusive_upper(upper)) < 0
   }
 }
 
@@ -319,8 +358,10 @@ fn branch_matches(version : Version, branch : RangeBranch) -> Bool {
       }
       true
     }
-    Hyphen(low, high, high_specified) => {
-      if version.compare(low) < 0 {
+    Hyphen(low, low_specified, high, high_specified) => {
+      // A wildcard low end (`* - 2.0.0`) imposes no lower bound
+      // at all: npm desugars it away, leaving just `<=2.0.0`.
+      if low_specified > 0 && version.compare(low) < 0 {
         return false
       }
       if high_specified == 0 {
@@ -329,7 +370,10 @@ fn branch_matches(version : Version, branch : RangeBranch) -> Bool {
       if high_specified == 3 {
         return version.compare(high) <= 0
       }
-      version.compare(partial_upper_bound(high, high_specified)) < 0
+      version.compare(
+        exclusive_upper(partial_upper_bound(high, high_specified)),
+      ) <
+      0
     }
   }
 }
@@ -426,7 +470,10 @@ fn is_bare_operator(token : String) -> Bool {
 ///
 /// Simplification compared with full npm semver (documented in
 /// the README): no special prerelease gating — precedence
-/// comparison is applied uniformly.
+/// comparison is applied uniformly. Desugared exclusive upper
+/// bounds do use npm's `-0` form (`^1.2.3` := `>=1.2.3
+/// <2.0.0-0`), so a prerelease of the bound version itself
+/// never slips under the bound.
 ///
 /// Returns `Err(reason)` when the range itself is malformed.
 pub fn Version::satisfies(

@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Exclusive upper bounds now use npm's `-0` prerelease sentinel
+  (`^1.2.3` := `>=1.2.3 <2.0.0-0`, likewise for tilde ranges,
+  partial-version windows and partial hyphen-range ends), so a
+  prerelease of the bound version itself (e.g. `2.0.0-alpha.1`)
+  no longer slips under the bound. Found by independent review.
+- Hyphen ranges with a wildcard low end (`* - 2.0.0`) now
+  desugar to `<=2.0.0` as in npm, instead of imposing a
+  `>=0.0.0` bound that wrongly rejected `0.0.0-alpha`.
+- Hyphen ranges now accept any whitespace run (tabs included)
+  around the separating hyphen, not only single spaces.
+
+### Added
+
+- Regression tests pinning the three fixes, plus a test pinning
+  that an empty `||` branch matches any version — verified
+  node-semver parity (`validRange("1.2.3 ||")` is `"1.2.3||*"`),
+  not a bug.
+- README support-boundary table now also documents the `-0`
+  sentinel, empty `||` branches, and the unsupported `v`
+  prefix / `~>` / `>*` / `<*` forms.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

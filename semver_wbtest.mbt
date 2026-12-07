@@ -498,3 +498,74 @@ test "Version::new builds a version directly" {
   assert_eq(v.to_string(), "1.0.0-alpha+b1")
   assert_eq(v.equals(must_parse("1.0.0-alpha+other")), true)
 }
+
+///|
+test "range prerelease sentinel on exclusive upper bounds (regression)" {
+  // npm writes desugared exclusive bounds with a `-0`
+  // prerelease (`^1.2.3` := `>=1.2.3 <2.0.0-0`): a prerelease
+  // of the bound version precedes the bound itself, so without
+  // the sentinel it slips under a plain `<2.0.0`. Found by an
+  // independent review (2026-12-07); earlier code used the
+  // plain bound everywhere.
+  assert_satisfies("2.0.0-alpha.1", "^1.2.3", false)
+  assert_satisfies("1.3.0-alpha.1", "~1.2.3", false)
+  assert_satisfies("1.3.0-alpha.1", "1.2.x", false)
+  assert_satisfies("2.0.0-alpha.1", "1.x", false)
+  assert_satisfies("1.3.0-alpha.1", "<=1.2", false)
+  assert_satisfies("1.2.0-alpha.1", "<1.2", false)
+  assert_satisfies("2.4.0-alpha.1", "1.2.3 - 2.3", false)
+  // In-window prereleases still match: there is no gating,
+  // only the bound itself carries the sentinel.
+  assert_satisfies("1.5.0-alpha.1", "^1.2.3", true)
+  assert_satisfies("1.2.9-alpha", "~1.2.3", true)
+  // The `>1.2` desugar is `>=1.3.0` with NO sentinel in npm:
+  // a prerelease of 1.3.0 still does not satisfy it, and the
+  // release itself does.
+  assert_satisfies("1.3.0-alpha.1", ">1.2", false)
+  assert_satisfies("1.3.0", ">1.2", true)
+}
+
+///|
+test "range hyphen wildcard low end (regression)" {
+  // npm desugars `* - 2.0.0` to `<=2.0.0`: a wildcard low end
+  // imposes no lower bound, not even `>=0.0.0`. Earlier code
+  // dropped the low end's `specified` count and always applied
+  // the `>=0.0.0` check, wrongly rejecting `0.0.0-alpha`.
+  assert_satisfies("0.0.0-alpha", "* - 2.0.0", true)
+  assert_satisfies("0.0.0", "* - 2.0.0", true)
+  assert_satisfies("2.0.0", "* - 2.0.0", true)
+  assert_satisfies("2.0.1", "* - 2.0.0", false)
+  assert_satisfies("0.0.0-alpha", "* - *", true)
+  assert_satisfies("9.9.9", "* - *", true)
+  // A partial (non-wildcard) low end still bounds from below.
+  assert_satisfies("1.1.9", "1.2 - 2", false)
+  assert_satisfies("1.2.0", "1.2 - 2", true)
+}
+
+///|
+test "range hyphen separator whitespace" {
+  // Any whitespace run (tabs included) around the hyphen is a
+  // separator, as in npm; earlier code only recognised the
+  // literal " - " with single spaces.
+  assert_satisfies("2.0.0", "1.2.3\t-\t2.3.4", true)
+  assert_satisfies("2.3.4", "1.2.3\t-\t2.3.4", true)
+  assert_satisfies("2.3.5", "1.2.3\t-\t2.3.4", false)
+  assert_satisfies("2.0.0", "1.2.3  -  2.3.4", true)
+  assert_range_invalid("1.2.3\t-\tbanana")
+}
+
+///|
+test "range empty union branch is a wildcard (npm parity)" {
+  // node-semver's grammar allows an empty branch in a union
+  // and treats it as `*`: `validRange("1.2.3 ||")` returns
+  // `"1.2.3||*"`, so `9.9.9` satisfies it. An earlier review
+  // flagged this as a bug; the independent re-review showed
+  // it is npm parity, pinned here so the behaviour is
+  // deliberate rather than accidental.
+  assert_satisfies("9.9.9", "1.2.3 ||", true)
+  assert_satisfies("9.9.9", "|| 1.2.3", true)
+  assert_satisfies("1.2.3", "1.2.3 ||", true)
+  assert_satisfies("9.9.9", " >=2.0.0 || ", true)
+  // A branch that is present but malformed still errors.
+  assert_range_invalid("1.2.3 || banana")
+}
