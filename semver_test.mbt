@@ -1,7 +1,7 @@
 ///|
 /// Black-box tests: this file lives in the package's external
 /// test package, so it can only use the public API of
-/// `hy-555-yh/semver`, exactly as an outside consumer would.
+/// `HY-555-YH/semver`, exactly as an outside consumer would.
 /// Every call goes through the `@semver.` qualifier on purpose.
 
 ///|

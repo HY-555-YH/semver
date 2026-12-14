@@ -1,4 +1,4 @@
-name = "hy-555-yh/semver"
+name = "HY-555-YH/semver"
 
 version = "0.2.0"
 
@@ -11,3 +11,5 @@ keywords = [ "semver", "version", "parsing" ]
 preferred_target = "native"
 
 description = "A small, well-tested Semantic Versioning (SemVer 2.0.0) library for MoonBit."
+
+repository = "https://github.com/HY-555-YH/semver"

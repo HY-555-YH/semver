@@ -1,5 +1,5 @@
 import {
-  "hy-555-yh/semver",
+  "HY-555-YH/semver",
 }
 
 pkgtype(kind: "executable")
