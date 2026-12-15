@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-15
+
+### Added
+
+- Range algebra: `Range::intersection`, `is_subset_of`,
+  `is_equivalent_to`, `is_empty`, and normalized
+  `Range::to_string`, computed over precedence intervals.
+- Explainable matching: `Range::explain` /
+  `Version::explain` returning per-comparator rejection
+  reasons (including prerelease gating) and the nearest
+  accepted bound.
+- 17 new black-box tests (53 total).
+
 ## [Unreleased]
 
 ### Fixed

@@ -1,16 +1,28 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "hy-555-yh/semver"
+package "HY-555-YH/semver"
 
 // Values
 
 // Errors
 
 // Types and methods
+pub(all) struct Explanation {
+  matched : Bool
+  reasons : Array[String]
+  nearest : Version?
+}
+
 pub struct Range {
   branches : Array[RangeBranch]
 }
+pub fn Range::explain(Self, Version, include_prerelease? : Bool) -> Explanation
+pub fn Range::intersection(Self, Self) -> Self
+pub fn Range::is_empty(Self) -> Bool
+pub fn Range::is_equivalent_to(Self, Self) -> Bool
+pub fn Range::is_subset_of(Self, Self) -> Bool
 pub fn Range::matches(Self, Version, include_prerelease? : Bool) -> Bool
 pub fn Range::parse(String) -> Result[Self, String]
+pub fn Range::to_string(Self) -> String
 
 type RangeBranch
 
@@ -23,6 +35,7 @@ pub(all) struct Version {
 }
 pub fn Version::compare(Self, Self) -> Int32
 pub fn Version::equals(Self, Self) -> Bool
+pub fn Version::explain(Self, String, include_prerelease? : Bool) -> Result[Explanation, String]
 pub fn Version::ge(Self, Self) -> Bool
 pub fn Version::gt(Self, Self) -> Bool
 pub fn Version::identical(Self, Self) -> Bool

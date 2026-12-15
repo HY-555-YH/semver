@@ -12,6 +12,8 @@
 - **标准 trait**：`Version` 实现了 `Show`（字符串插值 `"\{v}"` 输出规范形式）、`Eq`（优先级相等，忽略 build）和 `Compare`（第 11 节优先级），因此可以直接用 `==`、`<` 等运算符，也能对 `Array[Version]` 调用 `.sort()` 等通用算法。
 - **范围判断** `Version::satisfies`：支持精确版本、`=`、`>`、`>=`、`<`、`<=`、`^`（caret）、`~`（tilde），通配符 `*` / `x` / 空字符串，空格连接的 AND 组合（如 `>=1.0.0 <2.0.0`），连字符范围（如 `1.2.3 - 2.3.4`），`||` 并集，以及部分版本与通配操作数（`1`、`1.2`、`1.x`、`1.2.*`，也可跟在 `^` / `~` 与比较符后面）；运算符与版本之间可留空白（`>= 1.0.0`）；范围操作数可带 `v` 前缀（`^v1.2.3`）。默认启用 npm 的预发布门控：带预发布的版本只在所在 `||` 分支点名了同 core 的预发布时才命中，可用 `include_prerelease=true` 关闭。语义与 npm semver 对齐（边界见下方“支持边界”）。
 - **编译型范围** `Range::parse` / `Range::matches`：把范围表达式解析一次（整表先校验，任一分支畸形都会报错），再反复匹配多个版本，适合依赖求解等高频场景；`satisfies` 本身就是基于它实现的。
+- **范围代数** `Range::intersection` / `is_subset_of` / `is_equivalent_to` / `is_empty`：把每个分支脱糖为优先级区间后做集合运算——两个范围的交集、一个范围是否被另一个包含、两种写法是否等价（如 `1.2.x` 与 `>=1.2.0 <1.3.0-0`）、范围是否为空（如 `>=2.0.0 <1.0.0`）。`Range::to_string` 输出规范化形式且可重新解析。代数在优先级区间上运算，不建模 npm 预发布门控（门控是匹配期规则）。
+- **可解释匹配** `Range::explain` / `Version::explain`：不只给 true/false，而是逐比较符说明版本为何被拒（卡在哪个条件、还是被预发布门控拦下），并给出最近的被接受边界。
 
 ## 快速开始
 
@@ -75,7 +77,18 @@ fn main {
 | `Version::satisfies(range, include_prerelease~) -> Result[Bool, String]` | 范围判断（默认开启 npm 预发布门控） |
 | `Range::parse(String) -> Result[Range, String]` | 把范围表达式编译成可复用的 `Range` |
 | `Range::matches(Version, include_prerelease~) -> Bool` | 用编译好的 `Range` 匹配一个版本 |
+| `Range::intersection(other) -> Range` | 两范围交集（规范化区间并集） |
+| `Range::is_subset_of(other) -> Bool` | 本范围接受集是否被另一范围包含 |
+| `Range::is_equivalent_to(other) -> Bool` | 两范围接受集是否相同 |
+| `Range::is_empty() -> Bool` | 范围是否不接受任何版本 |
+| `Range::to_string() -> String` | 规范化渲染，可重新解析 |
+| `Range::explain(Version, include_prerelease~) -> Explanation` | 逐比较符解释匹配结果与最近边界 |
+| `Version::explain(range, include_prerelease~) -> Result[Explanation, String]` | 同上，入参为范围字符串 |
 | trait `Show` / `Eq` / `Compare` | 插值输出 / `==` 等运算符 / 排序等通用算法 |
+
+## 与同类库的差异
+
+基础解析/比较/npm 范围与 mooncakes 上的 `moonbitstack/moonsver` 重合（它还支持 Cargo/Ruby 语法、大整数版本、版本递增）；依赖求解/冲突报告则有 `python123-ops/moondepsolve`。本库的实质扩展是两者都没有的**纯范围代数**（交集/子集/等价/空集）与**逐比较符可解释匹配**（依据两者截至 2026-12-15 的公开 mooncakes 文档）。
 
 ## 运行演示与测试
 
@@ -85,7 +98,7 @@ fn main {
 # 运行演示（解析、比较、范围判断）
 moon run cmd/main
 
-# 运行全部测试（36 个测试：白盒 + 黑盒）
+# 运行全部测试（53 个测试：白盒 + 黑盒）
 moon test
 
 # 类型检查与格式化

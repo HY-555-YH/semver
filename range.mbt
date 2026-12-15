@@ -206,6 +206,12 @@ enum RangeBranch {
   /// its whole window; a wildcard low end imposes no lower bound
   /// at all, as in npm's `* - 2.0.0` := `<=2.0.0`).
   Hyphen(Version, Int32, Version, Int32)
+  /// A single precedence interval produced by range algebra
+  /// (see `algebra.mbt`): lower bound and whether it is
+  /// inclusive, upper bound and whether it is inclusive;
+  /// `None` means unbounded on that side. Never produced by
+  /// parsing text.
+  Interval(Version?, Bool, Version?, Bool)
 }
 
 ///|
@@ -400,6 +406,7 @@ fn branch_prerelease_tuples(
         out.push((high.major, high.minor, high.patch))
       }
     }
+    Interval(_, _, _, _) => ()
   }
   out
 }
@@ -451,6 +458,27 @@ fn branch_matches(
         ) <
         0
       }
+    }
+    Interval(lo, lo_incl, hi, hi_incl) => {
+      let above_lo = match lo {
+        None => true
+        Some(bound) =>
+          if lo_incl {
+            version.compare(bound) >= 0
+          } else {
+            version.compare(bound) > 0
+          }
+      }
+      let below_hi = match hi {
+        None => true
+        Some(bound) =>
+          if hi_incl {
+            version.compare(bound) <= 0
+          } else {
+            version.compare(bound) < 0
+          }
+      }
+      above_lo && below_hi
     }
   }
   if !raw || include_prerelease || !version.is_prerelease() {

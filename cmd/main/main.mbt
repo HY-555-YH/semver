@@ -67,4 +67,26 @@ fn main {
     }
     Err(e) => println("range compile error: \{e}")
   }
+  println("")
+  println("== range algebra and explainable matching ==")
+  match
+    (
+      @semver.Range::parse("^1.2.3"),
+      @semver.Range::parse("~1.4.0"),
+      @semver.Version::parse("1.0.0"),
+    ) {
+    (Ok(a), Ok(b), Ok(v)) => {
+      println("^1.2.3 intersect ~1.4.0 = \{a.intersection(b).to_string()}")
+      println("~1.4.0 subset of ^1.2.3 = \{b.is_subset_of(a)}")
+      let ex = a.explain(v)
+      for reason in ex.reasons {
+        println("explain: \{reason}")
+      }
+      match ex.nearest {
+        Some(n) => println("nearest accepted bound: \{n.to_string()}")
+        None => ()
+      }
+    }
+    _ => println("algebra demo setup failed")
+  }
 }
