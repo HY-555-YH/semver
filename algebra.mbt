@@ -571,9 +571,16 @@ pub fn Range::explain(
       Hyphen(_, _, _, _) | Interval(_, _, _, _) => {
         let iv = branch_interval(branch)
         if !branch_matches(version, branch, include_prerelease) {
-          reasons.push(
-            "\{version.to_string()} is outside \{interval_to_string(iv)}",
-          )
+          if branch_matches(version, branch, true) {
+            // Inside the interval, stopped only by gating.
+            reasons.push(
+              "\{version.to_string()} is a prerelease and no comparator names a prerelease of \{version.major}.\{version.minor}.\{version.patch} (npm prerelease gating)",
+            )
+          } else {
+            reasons.push(
+              "\{version.to_string()} is outside \{interval_to_string(iv)}",
+            )
+          }
         }
       }
     }
@@ -587,7 +594,7 @@ pub fn Range::explain(
   for iv in range_intervals(self) {
     match iv.lo {
       Some(lo) =>
-        if version.compare(lo) < 0 || (version.compare(lo) == 0 && !iv.lo_incl) {
+        if iv.lo_incl && version.compare(lo) < 0 {
           match nearest {
             None => nearest = Some(lo)
             Some(current) => if lo.compare(current) < 0 { nearest = Some(lo) }

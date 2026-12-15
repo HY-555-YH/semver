@@ -235,3 +235,46 @@ test "range to_string round trip" {
   let reparsed = alg_range(rendered)
   assert_eq(original.is_equivalent_to(reparsed), true)
 }
+
+///|
+test "explain gating on hyphen and interval branches" {
+  let ex = alg_range("1.2.3-alpha - 2.0.0").explain(alg_version("1.5.0-beta"))
+  assert_eq(ex.matched, false)
+  let mut mentions = false
+  for reason in ex.reasons {
+    if reason.contains("prerelease gating") {
+      mentions = true
+    }
+    assert_eq(reason.contains("outside"), false)
+  }
+  assert_eq(mentions, true)
+  let both = alg_range(">=1.2.3-alpha <1.2.3").intersection(
+    alg_range(">=1.2.3-beta"),
+  )
+  let ex2 = both.explain(alg_version("1.2.3-rc.1"))
+  assert_eq(ex2.matched, false)
+  let mut mentions2 = false
+  for reason in ex2.reasons {
+    if reason.contains("prerelease gating") {
+      mentions2 = true
+    }
+  }
+  assert_eq(mentions2, true)
+}
+
+///|
+test "explain nearest is an accepted bound" {
+  // >2.0.0 does not accept 2.0.0 itself, so it must not be
+  // reported as the nearest accepted bound.
+  let ex = alg_range(">2.0.0").explain(alg_version("2.0.0"))
+  assert_eq(ex.matched, false)
+  match ex.nearest {
+    Some(v) => fail("expected no nearest bound, got \{v.to_string()}")
+    None => ()
+  }
+  let ex2 = alg_range(">=2.0.0").explain(alg_version("1.0.0"))
+  match ex2.nearest {
+    Some(v) => assert_eq(v.to_string(), "2.0.0")
+    None => fail("expected nearest bound 2.0.0")
+  }
+}
