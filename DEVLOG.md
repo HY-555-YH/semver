@@ -1,4 +1,150 @@
-# DEVLOG — hy-555-yh/semver 开发记录
+# DEVLOG — HY-555-YH/semver 开发记录
+
+## 0.4.0 · 2026-12-15
+
+基线为 `ed8648a`（0.3.2）。本轮删除独立的版本解析、比较和范围匹配实现，改为使用 `moonbitstack/moonsver@0.2.2`。区间层使用 BigInt 三元组和上游标识符数组。数组使用 `lexical_compare`，因此 `alpha.1` 排在 `beta` 前。预发布策略在每个分支内执行，之后才合并分支。
+
+冲突分析按输入顺序试删，复用已保留约束的交集与未处理约束的后缀交集。推荐版本从接受集与候选版本两侧开区间的交集求得。若上界没有直接前驱，则下方建议可能为 `None`。
+
+### 验证环境
+
+- Windows x64，`moon 0.1.20261207 (454d7df 2026-12-07)`，`moonc v1.0.0-rc2+ca74ebe6d`。
+- 原生后端使用 MSVC 19.44 和 Windows SDK 10.0.26100.0。首次调用未找到编译器，GCC 编译运行库时报告 `Currently only MSVC is supported on Windows`。以下配置仅在本次 PowerShell 进程生效。按本机安装位置替换路径即可复验，[Moon 的编译器选择代码](https://github.com/moonbitlang/moon/blob/454d7df/crates/moonutil/src/compiler_flags.rs)支持通过 `MOON_CC` 指定可执行文件。
+
+```powershell
+$rootKit='D:\tools\msvc-kit\toolchain'
+$vc="$rootKit\VC\Tools\MSVC\14.44.35207"
+$sdk="$rootKit\Windows Kits\10"
+$kitVer='10.0.26100.0'
+$env:Path="$vc\bin\Hostx64\x64;$sdk\bin\$kitVer\x64;$env:Path"
+$env:INCLUDE="$vc\include;$sdk\Include\$kitVer\ucrt;$sdk\Include\$kitVer\shared;$sdk\Include\$kitVer\um;$sdk\Include\$kitVer\winrt"
+$env:LIB="$vc\lib\x64;$sdk\Lib\$kitVer\ucrt\x64;$sdk\Lib\$kitVer\um\x64"
+$env:MOON_CC=(Get-Command cl.exe).Source
+```
+
+### 1 · 接入依赖与清理
+
+删除旧文件后，空根包与占位入口首次触发 `5 warnings, 0 errors`（E0029）。在获得确认后提前加入版本构造函数，由占位入口调用。CLI 完成后该函数已收回为私有函数。全程未关闭警告。
+
+```text
+> moon add moonbitstack/moonsver
+Registry index updated successfully
+Using cached moonbitstack/moonsver@0.2.2
+> moon check
+Finished. moon: ran 5 tasks, now up to date
+> git status -s
+ D algebra.mbt
+ D algebra_test.mbt
+ M cmd/main/main.mbt
+ M cmd/main/moon.pkg
+ M cmd/main/pkg.generated.mbti
+ D compare.mbt
+ M moon.mod
+ M moon.pkg
+ M pkg.generated.mbti
+ D range.mbt
+ D semver.mbt
+ D semver_test.mbt
+ D semver_wbtest.mbt
+?? .mooncakes/
+?? version_set.mbt
+```
+
+### 2–4 · 按阶段运行原生检查和测试
+
+每行均为该阶段通过后复验的输出。第三阶段的数量包含第二阶段，第四阶段包含前两阶段。
+
+| 阶段 | `moon check` | `moon test` |
+| --- | --- | --- |
+| 2 · 集合 | `Finished. moon: no work to do` | `Total tests: 7, passed: 7, failed: 0.` |
+| 3 · 差异与冲突 | `Finished. moon: no work to do` | `Total tests: 15, passed: 15, failed: 0.` |
+| 4 · 诊断 | `Finished. moon: no work to do` | `Total tests: 21, passed: 21, failed: 0.` |
+
+范围匹配逐点对照共 4 × 24 × 3 × 132 = 38,016 次。另有 5 × 3 × 132 = 1,980 组诊断对照，检查推荐方向、上游是否接受及候选与建议之间是否还存在可接受的版本。
+
+### 5 · 原生演示与五个子命令
+
+以下六条命令均返回 0。
+
+```text
+> moon run cmd/main
+Cargo 1.2.3 vs npm ^1.2.3
+true
+Ruby ~> 1.2 to npm ~1.2
+kind = Narrowed
+added_example = None
+removed_example = 1.3.0
+overlap_example = 1.2.0
+Conflicting requirements
+minimal_core = [lib-a, lib-b]
+Prerelease policy
+1.5.0-beta matches no branch
+branch 0 [>=1.2.3, <2.0.0] prerelease blocked by SameTuple
+nearest_above = 1.5.0
+nearest_below = None
+Gap between two branches
+2.0.1 matches no branch
+branch 0 [>=1.0.0, <=2.0.0] failed <=2.0.0
+branch 1 [>=10.0.0] failed >=10.0.0
+nearest_above = 10.0.0
+nearest_below = 2.0.0
+
+> moon run cmd/main -- intersect "^1.2.3" "~1.4.0"
+intersection = releases [1.4.0, 1.5.0)
+min_version = 1.4.0
+
+> moon run cmd/main -- diff --syntax1 ruby "~> 1.2" --syntax2 npm "~1.2"
+kind = Narrowed
+added_example = None
+removed_example = 1.3.0
+overlap_example = 1.2.0
+
+> moon run cmd/main -- equiv --syntax1 cargo "1.2.3" --syntax2 npm "^1.2.3"
+true
+
+> moon run cmd/main -- conflict "app=^1.0.0" "lib-a=>=1.5.0" "lib-b=<1.4.0" "lib-c=>=1.0.0"
+minimal_core = [lib-a, lib-b]
+
+> moon run cmd/main -- explain "1.5.0-beta" "^1.2.3"
+1.5.0-beta matches no branch
+branch 0 [>=1.2.3, <2.0.0] prerelease blocked by SameTuple
+nearest_above = 1.5.0
+nearest_below = None
+```
+
+非法输入的标准错误首行和 Windows 退出码如下。`abort("")` 还会打印 `PanicError` 和运行时栈，栈地址随进程变化。CI 校验非零退出和错误文本。
+
+```text
+> moon run cmd/main -- explain "1.0.0" ">=bad"
+semver: invalid range '>=bad' — expected a decimal major number here (at 2)
+exit -1073740791
+```
+
+### 6 · 接口、格式与双后端验收
+
+`moon info` 生成了根包与可执行包的接口。可执行包没有导出声明，重新生成的接口与基线内容相同。下面列出格式化和复验的实际输出。
+
+```text
+> moon info
+Finished. moon: no work to do
+> moon fmt
+Finished. moon: ran 12 tasks, now up to date
+> moon fmt --check
+Finished. moon: ran 12 tasks, now up to date
+> moon check
+Finished. moon: ran 5 tasks, now up to date
+> moon test
+Total tests: 21, passed: 21, failed: 0.
+> moon test --target wasm-gc
+Total tests: 21, passed: 21, failed: 0.
+```
+
+从 README 提取 4 个 MoonBit 示例，在临时目录以独立黑盒测试运行 `moon test`，得到 `Total tests: 4, passed: 4, failed: 0.`。这 4 项不计入仓库的 21 项。演示与 CLI 命令在格式化后复验通过。以上为本地结果，Ubuntu 运行记录见 [GitHub Actions](https://github.com/HY-555-YH/semver/actions/workflows/test.yml)。
+
+---
+
+<details>
+<summary>0.1.0–0.2.0 历史记录（旧目录、接口和测试数据）</summary>
 
 为 2026 MoonBit 黑客松（12 月赛季）准备的 SemVer 2.0.0 库，目标是验收要求的
 “小而完整”：MoonBit 为主要语言、公开仓库可追溯提交、README 带可运行示例、
@@ -153,3 +299,5 @@ README 中的代码示例单独建了临时可执行包实测，输出
   邮箱，使提交与 GitHub 账号关联；更早的提交未改写历史。
 - **版本**：`moon.mod` 已升至 0.2.0；尚未在 mooncakes.io 发布，
   参赛提交时按官方通知确认是否需要发布。
+
+</details>

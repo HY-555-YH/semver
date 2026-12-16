@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-15
+
+### Changed
+
+- **Breaking change.** Use `@moonsver.Version` and `@moonsver.Range` for
+  parsing, precedence and matching. The local implementations and their
+  tests have been removed. Parsing now raises `@moonsver.Refused`.
+- The module directly depends on `moonbitstack/moonsver@0.2.2` (Apache-2.0).
+  It consumes arbitrary-precision versions, comparator sets and the npm,
+  Cargo, Ruby and strict grammars. Each branch applies its prerelease
+  policy before the branches are combined.
+
+### Added
+
+- `VersionSet` represents releases and prereleases with normalized half-open
+  intervals. It provides Boolean operations, inclusion and equivalence,
+  attainable extrema and least counterexamples.
+- `diff_sets`, `diff_ranges` and `diff_range_strings` report added, removed
+  and overlapping sets with witnesses. `analyze_constraints` returns a
+  common version or a deletion-minimal conflict in input order.
+- `explain` and `explain_str` identify failed comparators and prerelease
+  gates. They return the nearest accepted version on each side when it exists.
+- The native CLI includes a demo, `intersect`, `diff`, `equiv`, `conflict`,
+  `explain` and `help`. CI checks each command's result and rejects an
+  invalid range. All 21 black-box tests pass on native and wasm-gc.
+
 ## [0.3.2] - 2026-12-15
 
 ### Fixed

@@ -1,171 +1,157 @@
-# HY-555-YH/semver
+# HY-555-YH/semver · 0.4.0
 
-> A small, well-tested Semantic Versioning (SemVer 2.0.0) library for MoonBit: parse, compare, and range-check version strings.
+A MoonBit library and native CLI for SemVer 2.0.0 range algebra, cross-syntax constraint analysis and explainable diagnostics, built on [moonbitstack/moonsver](https://github.com/moonbitstack/moonsver).
 
-一个小而完整的 MoonBit 语义化版本（SemVer 2.0.0）库：解析、比较、范围判断，边界清晰、测试齐全、文档可运行。
+基于 `moonbitstack/moonsver` 的 SemVer 2.0.0 范围集合代数、跨语法约束分析与可解释诊断库，附原生 CLI。将 Ruby 的 `~> 1.2` 换成 npm 的 `~1.2` 会丢掉哪些版本？`diff` 给出完整差集和第一个反例 `1.3.0`。
 
-## 功能
-
-- **解析** `Version::parse`：解析 `major.minor.patch`，可选 `-prerelease`（预发布）和 `+build`（构建元数据）；非法输入返回 `Err(原因)`，原因是一句可读的英文说明（例如前导零、空标识符、非法字符）。
-- **比较** `Version::compare`：严格按 SemVer 2.0.0 第 11 节的优先级（precedence）规则，包括预发布版本之间的比较；构建元数据不参与优先级比较。另有 `lt / le / gt / ge`、`equals`（忽略 build 的优先级相等）和 `identical`（连 build 也相同）。
-- **字符串往返** `Version::to_string`：`parse(v.to_string())` 与原版本相等。
-- **标准 trait**：`Version` 实现了 `Show`（字符串插值 `"\{v}"` 输出规范形式）、`Eq`（优先级相等，忽略 build）和 `Compare`（第 11 节优先级），因此可以直接用 `==`、`<` 等运算符，也能对 `Array[Version]` 调用 `.sort()` 等通用算法。
-- **范围判断** `Version::satisfies`：支持精确版本、`=`、`>`、`>=`、`<`、`<=`、`^`（caret）、`~`（tilde），通配符 `*` / `x` / 空字符串，空格连接的 AND 组合（如 `>=1.0.0 <2.0.0`），连字符范围（如 `1.2.3 - 2.3.4`），`||` 并集，以及部分版本与通配操作数（`1`、`1.2`、`1.x`、`1.2.*`，也可跟在 `^` / `~` 与比较符后面）；运算符与版本之间可留空白（`>= 1.0.0`）；范围操作数可带 `v` 前缀（`^v1.2.3`）。默认启用 npm 的预发布门控：带预发布的版本只在所在 `||` 分支点名了同 core 的预发布时才命中，可用 `include_prerelease=true` 关闭。语义与 npm semver 对齐（边界见下方“支持边界”）。
-- **编译型范围** `Range::parse` / `Range::matches`：把范围表达式解析一次（整表先校验，任一分支畸形都会报错），再反复匹配多个版本，适合依赖求解等高频场景；`satisfies` 本身就是基于它实现的。
-- **范围代数** `Range::intersection` / `is_subset_of` / `is_equivalent_to` / `is_empty`：把每个分支脱糖为优先级区间后做集合运算——两个范围的交集、一个范围是否被另一个包含、两种写法是否等价（如 `1.2.x` 与 `>=1.2.0 <1.3.0-0`）、范围是否为空（如 `>=2.0.0 <1.0.0`）。`Range::to_string` 输出规范化形式且可重新解析。代数在优先级区间上运算，不建模 npm 预发布门控（门控是匹配期规则）。
-- **可解释匹配** `Range::explain` / `Version::explain`：不只给 true/false，而是逐比较符说明版本为何被拒（卡在哪个条件、还是被预发布门控拦下），并给出最近的被接受边界。
+| 能力 | [moonbitstack/moonsver](https://github.com/moonbitstack/moonsver) | HY-555-YH/semver | [python123-ops/moondepsolve](https://github.com/python123-ops/moondepsolve) |
+| --- | --- | --- | --- |
+| 版本解析、优先级、范围匹配 | 提供 BigInt 版本、四套语法和预发布策略 | 直接依赖并复用左侧接口 | 在依赖求解中使用版本约束 |
+| 同一包的范围集合分析 | 提供解析后的比较符组 | 交、并、差、补、等价、反例与跨语法差异 | 根据可用候选版本求解 |
+| 冲突与诊断 | 判断候选版本是否匹配 | 极小不可满足核、逐分支归因、上下最近版本 | 依赖图冲突报告 |
+| 注册表、锁文件与升级计划 | 版本与范围工具 | 不处理 | 依赖求解、锁定结果与升级计划 |
 
 ## 快速开始
 
-在你的 `moon.mod` 中添加依赖（发布到 mooncakes 后）：
+在仓库根目录运行 `moon run cmd/main` 查看演示。使用本库的 MoonBit 包需要导入以下两个包。0.4.0 的接口与 0.3.2 不兼容，升级时请把版本和范围类型改用 `@moonsver.Version` 与 `@moonsver.Range`。字符串解析失败会抛出 `@moonsver.Refused`。
 
-```
-moon add HY-555-YH/semver
-```
-
-在用到它的包的 `moon.pkg` 中导入：
-
-```
+```text
 import {
   "HY-555-YH/semver",
+  "moonbitstack/moonsver",
 }
 ```
 
-使用示例（与 `cmd/main` 中的演示代码一致，均可编译运行）：
+以下示例是使用公开接口的 MoonBit 黑盒测试，可以放入使用方的 `_test.mbt` 文件。
+
+### 交集、差集与最小反例
 
 ```moonbit
-fn main {
-  // 解析 + 比较
-  match @semver.Version::parse("1.2.3") {
-    Ok(x) => {
-      match @semver.Version::parse("2.0.0-rc.1+build.5") {
-        Ok(y) => {
-          println(x.compare(y)) // -1 : 1.2.3 < 2.0.0-rc.1
-          println(y.is_prerelease()) // true
-          println(y.to_string()) // "2.0.0-rc.1+build.5"
-        }
-        Err(e) => println(e)
-      }
-    }
-    Err(e) => println(e)
-  }
-  // 范围判断
-  match @semver.Version::parse("1.4.2") {
-    Ok(v) => {
-      match v.satisfies("^1.2.3") {
-        Ok(ok) => println(ok) // true
-        Err(e) => println(e)
-      }
-    }
-    Err(e) => println(e)
+test "intersection and one excluded version" {
+  let a = @semver.VersionSet::parse("^1.0.0")
+  let b = @semver.VersionSet::parse(
+    ">=1.0.0 <2.0.0 !=1.5.0",
+    syntax=@moonsver.Syntax::ruby(),
+  )
+  let v = @moonsver.Version::parse("1.5.0")
+  assert_true(a.intersection(b) == b)
+  assert_true(a.difference(b) == @semver.VersionSet::singleton(v))
+  assert_eq(a.witness_outside(b), Some(v))
+}
+```
+
+### 从 Ruby 迁移到 npm
+
+```moonbit
+test "first version lost in migration" {
+  let d = @semver.diff_range_strings(
+    "~> 1.2", "~1.2",
+    old_syntax=@moonsver.Syntax::ruby(),
+    new_syntax=@moonsver.Syntax::npm(),
+  )
+  assert_true(d.kind == Narrowed)
+  assert_eq(d.removed_example, Some(@moonsver.Version::parse("1.3.0")))
+  assert_eq(d.added_example, None)
+}
+```
+
+`diff_sets`、`diff_ranges` 和 `diff_range_strings` 分别接受集合、解析后的范围和字符串。结果按旧范围到新范围的方向计算。`added`、`removed`、`overlap` 分别表示新增、移除和共有的版本，三个 `_example` 字段提供各部分的最小元素。变化类型为 `Identical`、`Widened`、`Narrowed`、`Disjoint` 或 `Changed`。
+
+### 定位极小不可满足核
+
+```moonbit
+test "which requirements conflict" {
+  let constraints = [
+    @semver.NamedConstraint::parse("app", "^1.0.0"),
+    @semver.NamedConstraint::parse("lib-a", ">=1.5.0"),
+    @semver.NamedConstraint::parse("lib-b", "<1.4.0"),
+    @semver.NamedConstraint::parse("lib-c", ">=1.0.0"),
+  ]
+  match @semver.analyze_constraints(constraints) {
+    Satisfiable(combined~, min_version~) =>
+      fail("Unexpected intersection \{combined} starting at \{min_version}")
+    Unsatisfiable(minimal_core~) =>
+      assert_eq(minimal_core.map(c => c.label), ["lib-a", "lib-b"])
   }
 }
 ```
 
-核心 API 一览：
+`analyze_constraints` 处理同一包上的多条约束。交集非空时返回交集和最小版本，空输入对应全集与 `0.0.0-0`。交集为空时按输入顺序试删约束，得到一个极小不可满足核（MUC）。从核中再删任意一条，余下约束就可满足。多个核并存时，输入顺序可能改变结果，算法不保证核的条数最少。
 
-| API | 说明 |
-| --- | --- |
-| `Version::parse(String) -> Result[Version, String]` | 解析版本字符串 |
-| `Version::new(major, minor, patch, prerelease~, build~)` | 直接构造（不校验） |
-| `Version::to_string() -> String` | 渲染为规范字符串 |
-| `Version::compare(other) -> Int` | 优先级比较：负 / 0 / 正 |
-| `Version::equals(other) -> Bool` | 优先级相等（忽略 build） |
-| `Version::identical(other) -> Bool` | 完全相同（包括 build） |
-| `Version::lt/le/gt/ge(other) -> Bool` | 便捷比较 |
-| `Version::is_prerelease() -> Bool` | 是否为预发布版本 |
-| `Version::satisfies(range, include_prerelease~) -> Result[Bool, String]` | 范围判断（默认开启 npm 预发布门控） |
-| `Range::parse(String) -> Result[Range, String]` | 把范围表达式编译成可复用的 `Range` |
-| `Range::matches(Version, include_prerelease~) -> Bool` | 用编译好的 `Range` 匹配一个版本 |
-| `Range::intersection(other) -> Range` | 两范围交集（规范化区间并集） |
-| `Range::is_subset_of(other) -> Bool` | 本范围接受集是否被另一范围包含 |
-| `Range::is_equivalent_to(other) -> Bool` | 两范围接受集是否相同 |
-| `Range::is_empty() -> Bool` | 范围是否不接受任何版本 |
-| `Range::to_string() -> String` | 规范化渲染，可重新解析 |
-| `Range::explain(Version, include_prerelease~) -> Explanation` | 逐比较符解释匹配结果与最近边界 |
-| `Version::explain(range, include_prerelease~) -> Result[Explanation, String]` | 同上，入参为范围字符串 |
-| trait `Show` / `Eq` / `Compare` | 插值输出 / `==` 等运算符 / 排序等通用算法 |
+### 解释匹配结果
 
-## 与同类库的差异
+```moonbit
+test "prerelease gating and nearest accepted versions" {
+  let ex = @semver.explain_str("^1.2.3", "1.5.0-beta")
+  assert_false(ex.matched)
+  assert_true(ex.branches[0].gated_by_prerelease)
+  assert_true(ex.branches[0].failed_comparators.is_empty())
+  assert_eq(ex.nearest_above, Some(@moonsver.Version::parse("1.5.0")))
+  assert_eq(ex.nearest_below, None)
+  let r = @moonsver.Range::parse("^1.2.3")
+  let v = @moonsver.Version::parse("1.5.0-beta")
+  assert_true(@semver.explain(r, v, policy=Always).matched)
+}
+```
 
-基础解析/比较/npm 范围与 mooncakes 上的 `moonbitstack/moonsver` 重合（它还支持 Cargo/Ruby 语法、大整数版本、版本递增）；依赖求解/冲突报告则有 `python123-ops/moondepsolve`。本库的实质扩展是两者都没有的**纯范围代数**（交集/子集/等价/空集）与**逐比较符可解释匹配**（依据两者截至 2026-12-15 的公开 mooncakes 文档）。
+分支从 0 编号。匹配成功时返回第一个命中分支，两侧建议均为 `None`。失败时，每个分支列出失败的比较符。只有全部比较符通过且预发布策略拒绝该版本时，`gated_by_prerelease` 才为真。
 
-## 运行演示与测试
+## CLI
 
-需要先安装 MoonBit 工具链（`moon` 命令）。
+需要 MoonBit 工具链和原生 C 编译环境。Windows 下使用 MSVC 和 Windows SDK。请用引号包裹范围，避免命令行解释器处理 `>`、`<`、`*` 和 `||`。
 
-```bash
-# 运行演示（解析、比较、范围判断）
+```sh
 moon run cmd/main
-
-# 运行全部测试（55 个测试：白盒 + 黑盒）
-moon test
-
-# 类型检查与格式化
-moon check
-moon fmt
+moon run cmd/main -- help
+moon run cmd/main -- --help
+moon run cmd/main -- intersect "^1.2.3" "~1.4.0"
+moon run cmd/main -- diff --syntax1 ruby "~> 1.2" --syntax2 npm "~1.2"
+moon run cmd/main -- equiv --syntax1 cargo "1.2.3" --syntax2 npm "^1.2.3"
+moon run cmd/main -- conflict "app=^1.0.0" "lib-a=>=1.5.0" "lib-b=<1.4.0" "lib-c=>=1.0.0"
+moon run cmd/main -- explain "1.5.0-beta" "^1.2.3"
+moon run cmd/main -- intersect --policy always ">=1.2.3-alpha <1.2.3" "^1.0.0"
 ```
 
-演示输出节选：
-
-```
-parse 2.0.0-rc.1+build.5 -> 2.0.0-rc.1+build.5
-parse 01.2.3 -> error: major must not contain a leading zero, got '01'
-compare 1.2.3 vs 1.3.0-alpha.1 = -1
-1.4.2 satisfies '^1.2.3' = true
-1.4.2 satisfies '>=2.0.0' = false
-```
-
-## 设计说明
-
-- **错误处理用 `Result` 而不是异常**：解析是本库最容易失败的操作，`Result[Version, String]` 让调用方能把失败原因直接展示给用户，测试也更容易写。
-- **预发布标识符的字典序自己实现**：MoonBit 内置的 `String::compare` 并不给出 SemVer 要求的纯 ASCII 字典序，所以 `compare.mbt` 中按字符逐个比较；数字标识符按数值比较（利用“禁止前导零”这一规则，先比长度再比字典序）。
-- **范围先编译后匹配**：`satisfies` 与 `Range::parse` 共用同一套解析与校验，整个表达式在匹配前完整校验，任何一处畸形都会返回 `Err`，与 npm 先解析后匹配的模型一致。支持与不支持的边界见下方“支持边界”。
-
-## 支持边界
-
-范围表达式（语义对齐 npm semver）：
-
-| 形式 | 状态 |
+| 命令 | 参数与输出 |
 | --- | --- |
-| 单个比较符：精确、`=`、`>`、`>=`、`<`、`<=`、`^`、`~` | ✅ 支持 |
-| 运算符与版本之间留空白（`>= 1.0.0`，含 Tab） | ✅ 支持 |
-| 部分 / 通配操作数：`1`、`1.2`、`1.x`、`1.2.*`（含 `^1.2`、`~1` 等） | ✅ 支持 |
-| 空格连接的 AND 集合：`>=1.0.0 <2.0.0` | ✅ 支持 |
-| 连字符范围：`1.2.3 - 2.3.4`（端点可为部分版本；分隔符两侧任意空白，含 Tab） | ✅ 支持 |
-| `||` 并集（每个分支都会被校验） | ✅ 支持 |
-| 空的 `||` 分支（如 `1.2.3 ||`） | ✅ 与 npm 一致：空分支按通配处理（`validRange("1.2.3 ||")` 即 `"1.2.3||*"`） |
-| 排他上界的 `-0` 哨兵：`^1.2.3` := `>=1.2.3 <2.0.0-0`（含 `~`、部分版本窗口、连字符范围的部分上端） | ✅ 支持：上界自身的预发布版（如 `2.0.0-alpha.1`）不会穿透命中 |
-| 范围操作数的 `v` 前缀（`v1.2.3`、`^v1.2.3`、连字符端点） | ✅ 支持（仅限范围操作数；`Version::parse` 本身仍严格拒绝 `v` 前缀） |
-| `~>` 操作符 | ❌ 不支持，返回 `Err` |
-| `>*` / `<*` | ❌ 不支持：返回 `Err`（npm 将其脱糖为恒不匹配，本库选择显式报错） |
-| 编译型范围：`Range::parse` + `Range::matches` | ✅ 支持 |
-| npm 预发布“门控”（带预发布的版本仅在所在分支点名同 core 的预发布时可命中） | ✅ 支持：默认开启，`include_prerelease=true` 可关闭（关闭后所有版本统一按优先级比较） |
+| `intersect` | 至少两个范围，输出交集和最小版本 |
+| `diff` | 旧范围、新范围，输出变化类型和三个示例 |
+| `equiv` | 两个范围，输出 `true` 或 `false` |
+| `conflict` | 一个或多个 `label=range`，按第一个等号分隔，输出交集和最小版本或冲突核 |
+| `explain` | 先版本、后范围，输出诊断和失败时的上下建议 |
 
-其他边界：版本号各分量上限为 2,147,483,646（Int32 最大值减 1，保证范围边界的 +1 运算不溢出），超出会返回明确的报错。
+`--syntax` 指定通用语法，取 `npm`（默认）、`cargo`、`ruby` 或 `strict`。多个范围可用 `--syntax1`、`--syntax2` 分别覆盖前两个范围的语法。`--policy` 接受 `same-tuple`、`always`、`never`，省略时沿用范围自身的策略。正常分析结果的退出码为 0，包括不匹配、空交集和冲突。参数或解析错误会写入标准错误并以非零码退出。
 
-## 目录结构
+## 集合与边界语义
 
+- `VersionSet::parse` 使用上游范围解析器。已有 `Range` 可用 `from_range`，也可以用 `from_range_with(range, policy)` 覆盖策略。每个 `ComparatorSet` 先求交，应用策略后再对分支求并。`SameTuple` 仅允许本分支中有预发布比较符的三元组，`Always` 保留预发布版，`Never` 只保留正式版。
+- 集合按 SemVer 优先级区分版本，忽略构建元数据。正式版本号、接纳全部预发布版的版本号、仅接纳部分预发布版的版本号分别存储。每个区间左闭右开，重叠或相邻的区间合并。`to_string()` 用于展示区间，不能作为范围字符串重新解析。
+- `empty`、`universal`、`releases_only`、`singleton`、`greater_than` 和 `less_than` 用于构造集合。`union`、`intersection`、`difference`、`symmetric_difference`、`complement` 返回新集合。补集以包含预发布版的全集为基准，默认策略的 `*` 只含正式版。
+- `contains`、`is_empty`、`is_universal`、`is_subset_of`、`is_superset_of`、`is_equivalent_to`、`is_disjoint` 可直接查询。`witness_outside` 给出左侧独有的最小版本。`min_release` 只考虑正式版，`min_version` 也考虑预发布版。
+- `max_version` 只返回确实存在的最大元。例如仅看正式版时，`<1.2.4` 的最大元是 `1.2.3`，但 `<2.0.0` 没有最大元，因为 `1.x.y` 仍可继续增大。同理，`<1.0.0-alpha.0` 在 `Always` 下有最大元 `1.0.0-alpha`。最近建议基于优先级，无需已发布版本清单，无法保证注册表中存在该版本。
+
+## 结构与验证
+
+| 路径 | 用途 |
+| --- | --- |
+| `moon.mod`、`moon.pkg` | 模块和库依赖 |
+| `half_open.mbt`、`version_set.mbt` | 泛型半开区间与按版本号划分的预发布集合 |
+| `diff.mbt`、`conflict.mbt`、`explain.mbt` | 差异分析、极小冲突核与匹配诊断 |
+| `version_set_test.mbt`、`analysis_test.mbt`、`explain_test.mbt` | 7 项集合测试、8 项分析测试、6 项诊断测试 |
+| `cmd/main/` | 原生 CLI 入口和可执行包配置 |
+| `pkg.generated.mbti`、`cmd/main/pkg.generated.mbti` | `moon info` 生成的公开接口 |
+| `.github/workflows/test.yml` | 格式、编译、测试、演示和命令行冒烟检查 |
+
+原生和 wasm-gc 后端各通过 **21 项黑盒测试**。其中一项对照测试在每种语法下取 24 个范围、3 种策略和 132 个样本版本，共 38,016 次比较 `contains` 与上游 `Range::satisfies_with`。命令输出见 [DEVLOG](DEVLOG.md)。
+
+```sh
+moon fmt --check
+moon check --deny-warn
+moon test
+moon test --target wasm-gc
+moon info
 ```
-moon.mod               模块声明（HY-555-YH/semver）
-moon.pkg               根包（库本体）
-semver.mbt             Version 类型、解析、to_string、Show 实现
-compare.mbt            优先级比较、相等判断、Eq / Compare 实现
-range.mbt              范围表达式：解析、编译型 Range、匹配
-semver_wbtest.mbt      白盒测试（解析 / 比较链 / 范围 / trait / 边界）
-semver_test.mbt        黑盒测试（只用公开 API，模拟外部使用者）
-cmd/main/main.mbt      可运行演示
-pkg.generated.mbti     moon info 生成的公开接口
-.github/workflows/     CI：moon fmt --check / check / test / run 演示
-CHANGELOG.md           版本变更记录
-```
 
-## 开源合规与参考来源
+## 许可证与依赖
 
-- 本库为**原创实现**，未移植或拷贝任何第三方项目的代码。
-- 语义依据仅作规范与行为参考：SemVer 2.0.0 规范（[semver.org](https://semver.org)，采用 CC BY 3.0 许可）与 npm `node-semver` 公开文档中的范围语义（含其 caret 对照表）。
-- 本项目许可证为 MIT，见 [LICENSE](LICENSE)。
-
-## 许可证
-
-MIT，见 [LICENSE](LICENSE)。
+本项目使用 [MIT 许可证](LICENSE)。唯一外部模块依赖是 [moonbitstack/moonsver](https://github.com/moonbitstack/moonsver) 0.2.2，采用 [Apache-2.0 许可证](https://github.com/moonbitstack/moonsver/blob/70ff93c0f3dcbd29d4dc5347ff5fa63eea2068ea/LICENSE)。本库直接复用其版本解析、优先级、范围语法、比较符和预发布策略。上游源码及许可证可在 Moon 安装的 `.mooncakes/moonbitstack/moonsver/` 下查看。`python123-ops/moondepsolve` 仅用于说明能力边界。

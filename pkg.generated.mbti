@@ -1,54 +1,110 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "HY-555-YH/semver"
 
+import {
+  "moonbitstack/moonsver",
+}
+
 // Values
+pub fn analyze_constraints(Array[NamedConstraint]) -> ConflictAnalysis
+
+pub fn diff_range_strings(String, String, old_syntax? : @moonsver.Syntax, new_syntax? : @moonsver.Syntax) -> RangeDiff raise @moonsver.Refused
+
+pub fn diff_ranges(@moonsver.Range, @moonsver.Range) -> RangeDiff
+
+pub fn diff_sets(VersionSet, VersionSet) -> RangeDiff
+
+pub fn explain(@moonsver.Range, @moonsver.Version, policy? : @moonsver.PrereleasePolicy) -> Explanation
+
+pub fn explain_str(String, String, syntax? : @moonsver.Syntax, policy? : @moonsver.PrereleasePolicy) -> Explanation raise @moonsver.Refused
 
 // Errors
 
 // Types and methods
+pub(all) struct BranchDiagnosis {
+  branch_index : Int32
+  comparators_text : String
+  failed_comparators : Array[@moonsver.Comparator]
+  gated_by_prerelease : Bool
+  policy : @moonsver.PrereleasePolicy
+}
+pub fn BranchDiagnosis::to_string(Self) -> String
+pub impl Show for BranchDiagnosis
+
+#derive(Eq)
+pub(all) enum ChangeKind {
+  Identical
+  Widened
+  Narrowed
+  Disjoint
+  Changed
+}
+pub impl Show for ChangeKind
+
+pub(all) enum ConflictAnalysis {
+  Satisfiable(combined~ : VersionSet, min_version~ : @moonsver.Version)
+  Unsatisfiable(minimal_core~ : Array[NamedConstraint])
+}
+
 pub(all) struct Explanation {
   matched : Bool
-  reasons : Array[String]
-  nearest : Version?
+  matched_branch : Int32?
+  branches : Array[BranchDiagnosis]
+  nearest_above : @moonsver.Version?
+  nearest_below : @moonsver.Version?
+  summary : String
+}
+pub fn Explanation::to_string(Self) -> String
+pub impl Show for Explanation
+
+pub(all) struct NamedConstraint {
+  label : String
+  range : @moonsver.Range
+  set : VersionSet
+}
+pub fn NamedConstraint::parse(String, String, syntax? : @moonsver.Syntax) -> Self raise @moonsver.Refused
+
+pub(all) struct RangeDiff {
+  kind : ChangeKind
+  added : VersionSet
+  removed : VersionSet
+  overlap : VersionSet
+  added_example : @moonsver.Version?
+  removed_example : @moonsver.Version?
+  overlap_example : @moonsver.Version?
 }
 
-pub struct Range {
-  branches : Array[RangeBranch]
+pub struct VersionSet {
+  // private fields
 }
-pub fn Range::explain(Self, Version, include_prerelease? : Bool) -> Explanation
-pub fn Range::intersection(Self, Self) -> Self
-pub fn Range::is_empty(Self) -> Bool
-pub fn Range::is_equivalent_to(Self, Self) -> Bool
-pub fn Range::is_subset_of(Self, Self) -> Bool
-pub fn Range::matches(Self, Version, include_prerelease? : Bool) -> Bool
-pub fn Range::parse(String) -> Result[Self, String]
-pub fn Range::to_string(Self) -> String
-
-type RangeBranch
-
-pub(all) struct Version {
-  major : Int32
-  minor : Int32
-  patch : Int32
-  prerelease : Array[String]
-  build : String
-}
-pub fn Version::compare(Self, Self) -> Int32
-pub fn Version::equals(Self, Self) -> Bool
-pub fn Version::explain(Self, String, include_prerelease? : Bool) -> Result[Explanation, String]
-pub fn Version::ge(Self, Self) -> Bool
-pub fn Version::gt(Self, Self) -> Bool
-pub fn Version::identical(Self, Self) -> Bool
-pub fn Version::is_prerelease(Self) -> Bool
-pub fn Version::le(Self, Self) -> Bool
-pub fn Version::lt(Self, Self) -> Bool
-pub fn Version::new(Int32, Int32, Int32, prerelease? : Array[String], build? : String) -> Self
-pub fn Version::parse(String) -> Result[Self, String]
-pub fn Version::satisfies(Self, String, include_prerelease? : Bool) -> Result[Bool, String]
-pub fn Version::to_string(Self) -> String
-pub impl Compare for Version
-pub impl Eq for Version
-pub impl Show for Version
+pub fn VersionSet::complement(Self) -> Self
+pub fn VersionSet::contains(Self, @moonsver.Version) -> Bool
+pub fn VersionSet::difference(Self, Self) -> Self
+pub fn VersionSet::empty() -> Self
+pub fn VersionSet::from_range(@moonsver.Range) -> Self
+pub fn VersionSet::from_range_with(@moonsver.Range, @moonsver.PrereleasePolicy) -> Self
+pub fn VersionSet::greater_than(@moonsver.Version) -> Self
+pub fn VersionSet::intersection(Self, Self) -> Self
+pub fn VersionSet::is_disjoint(Self, Self) -> Bool
+pub fn VersionSet::is_empty(Self) -> Bool
+pub fn VersionSet::is_equivalent_to(Self, Self) -> Bool
+pub fn VersionSet::is_subset_of(Self, Self) -> Bool
+pub fn VersionSet::is_superset_of(Self, Self) -> Bool
+pub fn VersionSet::is_universal(Self) -> Bool
+pub fn VersionSet::less_than(@moonsver.Version) -> Self
+pub fn VersionSet::max_version(Self) -> @moonsver.Version?
+pub fn VersionSet::min_release(Self) -> @moonsver.Version?
+pub fn VersionSet::min_version(Self) -> @moonsver.Version?
+pub fn VersionSet::parse(String, syntax? : @moonsver.Syntax) -> Self raise @moonsver.Refused
+pub fn VersionSet::releases_only() -> Self
+pub fn VersionSet::singleton(@moonsver.Version) -> Self
+pub fn VersionSet::symmetric_difference(Self, Self) -> Self
+pub fn VersionSet::to_string(Self) -> String
+pub fn VersionSet::union(Self, Self) -> Self
+pub fn VersionSet::universal() -> Self
+pub fn VersionSet::witness_outside(Self, Self) -> @moonsver.Version?
+pub impl Eq for VersionSet
+pub impl Show for VersionSet
 
 // Type aliases
 

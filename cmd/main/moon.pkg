@@ -1,5 +1,7 @@
 import {
   "HY-555-YH/semver",
+  "moonbitstack/moonsver",
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")
