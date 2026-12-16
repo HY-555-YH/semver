@@ -13,7 +13,9 @@ A MoonBit library and native CLI for SemVer 2.0.0 range algebra, cross-syntax co
 
 ## 快速开始
 
-在仓库根目录运行 `moon run cmd/main` 查看演示。使用本库的 MoonBit 包需要导入以下两个包。0.4.0 的接口与 0.3.2 不兼容，升级时请把版本和范围类型改用 `@moonsver.Version` 与 `@moonsver.Range`。字符串解析失败会抛出 `@moonsver.Refused`。
+首次在新环境运行时，在仓库根目录执行 `moon update` 初始化注册表索引，再用 `moon run cmd/main` 查看演示。
+
+使用本库的 MoonBit 包需要导入以下两个包。0.4.0 的接口与 0.3.2 不兼容，升级时请把版本和范围类型改用 `@moonsver.Version` 与 `@moonsver.Range`。字符串解析失败会抛出 `@moonsver.Refused`。
 
 ```text
 import {
